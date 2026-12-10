@@ -76,8 +76,7 @@ impl Theme {
 
 /// Short colored badge for a file, by extension.
 pub fn file_badge(path: &Path) -> (&'static str, Hsla) {
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    if name.ends_with(".lock") || name.ends_with("-lock.json") || name == "go.sum" {
+    if crate::git::is_generated(path) {
         return ("LK", c(0x64748b));
     }
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -113,7 +112,7 @@ pub fn syntax_style(class: Class) -> HighlightStyle {
         "string" => 0xb5f07e,
         "string.special" | "escape" => 0xffb86b,
         "number" | "constant" | "constant.builtin" => 0xffa25c,
-        "property" => 0x9ed2ff,
+        "property" | "string.special.key" => 0x9ed2ff,
         "attribute" => 0xffd479,
         "tag" => 0xff6ba8,
         "variable.builtin" => 0xff6ba8,

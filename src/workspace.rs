@@ -1,17 +1,21 @@
-//! The main window: sidebar (changes / files), code viewer, status bar.
+//! The main window's state and behavior: what is open, what changed, where
+//! the reader is, and what the agent is doing. Rendering lives in `ui.rs`.
 
 use std::collections::HashSet;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use futures::StreamExt;
 use gpui::{
-    App, Context, FocusHandle, KeyBinding, ScrollStrategy, Task, UniformListScrollHandle, Window,
-    actions, px,
+    App, ClipboardItem, Context, FocusHandle, KeyBinding, KeyDownEvent, PathPromptOptions,
+    ScrollStrategy, Task, UniformListScrollHandle, Window, actions, px,
 };
 
-use crate::doc::{self, Doc, Item, Mode};
-use crate::git::{Change, ChangeKind, Repo};
+use crate::agent::{self, EditNote, Turn};
+use crate::doc::{self, Card, CardKind, Doc, Item, Mode, RowKind};
+use crate::git::{Baseline, Change, ChangeKind, Repo, is_generated};
+use crate::summarize::{self, Summary};
 use crate::theme;
 use crate::tree::FileTree;
 
@@ -35,34 +39,51 @@ actions!(
         ScrollTop,
         ScrollBottom,
         Quit,
+        Copy,
+        SelectAll,
+        OpenSearch,
+        Explain,
+        ToggleCards,
+        ToggleSince,
+        OpenFolder,
     ]
 );
 
 pub fn bind_keys(cx: &mut App) {
+    // Single-key shortcuts must not fire while typing in the search box.
+    const VIEW: Option<&str> = Some("Workspace && !searching");
     cx.bind_keys([
-        KeyBinding::new("d", ToggleMode, None),
+        KeyBinding::new("d", ToggleMode, VIEW),
         KeyBinding::new("f7", NextChange, None),
         KeyBinding::new("shift-f7", PrevChange, None),
-        KeyBinding::new("n", NextChange, None),
-        KeyBinding::new("shift-n", PrevChange, None),
-        KeyBinding::new("]", NextFile, None),
-        KeyBinding::new("[", PrevFile, None),
+        KeyBinding::new("n", NextChange, VIEW),
+        KeyBinding::new("shift-n", PrevChange, VIEW),
+        KeyBinding::new("]", NextFile, VIEW),
+        KeyBinding::new("[", PrevFile, VIEW),
         KeyBinding::new("alt-down", NextFile, None),
         KeyBinding::new("alt-up", PrevFile, None),
-        KeyBinding::new("r", Refresh, None),
+        KeyBinding::new("r", Refresh, VIEW),
         KeyBinding::new("ctrl-1", ShowChanges, None),
         KeyBinding::new("ctrl-2", ShowFiles, None),
-        KeyBinding::new("up", ScrollUp, None),
-        KeyBinding::new("k", ScrollUp, None),
-        KeyBinding::new("down", ScrollDown, None),
-        KeyBinding::new("j", ScrollDown, None),
-        KeyBinding::new("pageup", PageUp, None),
-        KeyBinding::new("shift-space", PageUp, None),
-        KeyBinding::new("pagedown", PageDown, None),
-        KeyBinding::new("space", PageDown, None),
-        KeyBinding::new("home", ScrollTop, None),
-        KeyBinding::new("end", ScrollBottom, None),
+        KeyBinding::new("up", ScrollUp, VIEW),
+        KeyBinding::new("k", ScrollUp, VIEW),
+        KeyBinding::new("down", ScrollDown, VIEW),
+        KeyBinding::new("j", ScrollDown, VIEW),
+        KeyBinding::new("pageup", PageUp, VIEW),
+        KeyBinding::new("shift-space", PageUp, VIEW),
+        KeyBinding::new("pagedown", PageDown, VIEW),
+        KeyBinding::new("space", PageDown, VIEW),
+        KeyBinding::new("home", ScrollTop, VIEW),
+        KeyBinding::new("end", ScrollBottom, VIEW),
         KeyBinding::new("ctrl-q", Quit, None),
+        KeyBinding::new("ctrl-c", Copy, VIEW),
+        KeyBinding::new("ctrl-a", SelectAll, VIEW),
+        KeyBinding::new("ctrl-f", OpenSearch, None),
+        KeyBinding::new("/", OpenSearch, VIEW),
+        KeyBinding::new("e", Explain, VIEW),
+        KeyBinding::new("a", ToggleCards, VIEW),
+        KeyBinding::new("t", ToggleSince, VIEW),
+        KeyBinding::new("ctrl-o", OpenFolder, None),
     ]);
 }
 
@@ -72,10 +93,62 @@ enum Tab {
     Files,
 }
 
+/// What the Changes list compares against.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Since {
+    /// The last commit.
+    Commit,
+    /// The start of the agent's current turn.
+    Turn,
+}
+
 #[derive(Clone, Copy)]
 enum Jump {
     FirstChange,
     LastChange,
+}
+
+/// A position in the document: row index and byte column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Pos {
+    row: usize,
+    col: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Selection {
+    anchor: Pos,
+    head: Pos,
+}
+
+impl Selection {
+    fn ordered(&self) -> (Pos, Pos) {
+        (self.anchor.min(self.head), self.anchor.max(self.head))
+    }
+
+    /// Selected byte range within `row`, if any. `len` is the row's length.
+    fn cols_in(&self, row: usize, len: usize) -> Option<Range<usize>> {
+        let (a, b) = self.ordered();
+        if row < a.row || row > b.row || a == b {
+            return None;
+        }
+        let start = if row == a.row { a.col.min(len) } else { 0 };
+        let end = if row == b.row { b.col.min(len) } else { len };
+        Some(start..end)
+    }
+}
+
+struct Search {
+    query: String,
+    /// (row, byte range) of every match, in document order.
+    matches: Vec<(usize, Range<usize>)>,
+    current: Option<usize>,
+}
+
+enum Explaining {
+    Idle,
+    Running,
+    Failed(String),
 }
 
 struct OpenFile {
@@ -84,6 +157,18 @@ struct OpenFile {
     doc: Doc,
     items: Vec<Item>,
     revealed: Vec<bool>,
+    /// Generated file (e.g. a lockfile) shown as a summary until expanded.
+    collapsed: bool,
+    /// Prompt for an AI summary of this exact content.
+    prompt: String,
+    summary: Option<Summary>,
+}
+
+/// Result of loading a file on a background thread.
+struct Loaded {
+    doc: Doc,
+    prompt: String,
+    summary: Option<Summary>,
 }
 
 pub struct Workspace {
@@ -95,18 +180,28 @@ pub struct Workspace {
     visible_nodes: Vec<usize>,
     expanded: HashSet<PathBuf>,
     tab: Tab,
+    since: Since,
+    turn: Option<Turn>,
+    edits: Vec<EditNote>,
     open: Option<OpenFile>,
     loading: Option<PathBuf>,
     mode: Mode,
+    show_cards: bool,
     current_hunk: Option<usize>,
     pending_jump: Option<Jump>,
+    selection: Option<Selection>,
+    dragging: bool,
+    search: Option<Search>,
+    explaining: Explaining,
     scroll: UniformListScrollHandle,
     sidebar_scroll: UniformListScrollHandle,
     focus: FocusHandle,
+    search_focus: FocusHandle,
     first_load: bool,
     load_task: Option<Task<()>>,
     refresh_task: Option<Task<()>>,
     watch_task: Option<Task<()>>,
+    explain_task: Option<Task<()>>,
     _watcher: Option<notify::RecommendedWatcher>,
 }
 
@@ -116,6 +211,7 @@ impl Workspace {
             Ok(repo) => (repo.root().to_path_buf(), true, repo.branch()),
             Err(_) => (path, false, None),
         };
+        crate::recent::add(&root);
         let mut this = Workspace {
             root,
             is_repo,
@@ -125,18 +221,28 @@ impl Workspace {
             visible_nodes: Vec::new(),
             expanded: HashSet::new(),
             tab: if is_repo { Tab::Changes } else { Tab::Files },
+            since: Since::Commit,
+            turn: None,
+            edits: Vec::new(),
             open: None,
             loading: None,
             mode: Mode::Diff,
+            show_cards: true,
             current_hunk: None,
             pending_jump: None,
+            selection: None,
+            dragging: false,
+            search: None,
+            explaining: Explaining::Idle,
             scroll: UniformListScrollHandle::new(),
             sidebar_scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
+            search_focus: cx.focus_handle(),
             first_load: true,
             load_task: None,
             refresh_task: None,
             watch_task: None,
+            explain_task: None,
             _watcher: None,
         };
         this.refresh(cx);
@@ -149,38 +255,53 @@ impl Workspace {
     }
 
     pub fn title(&self) -> String {
-        let name = self
-            .root
+        format!("{} — codelens", self.root_name())
+    }
+
+    fn root_name(&self) -> String {
+        self.root
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| self.root.display().to_string());
-        format!("{name} — codelens")
+            .unwrap_or_else(|| self.root.display().to_string())
+    }
+
+    fn baseline(&self) -> Baseline {
+        match (&self.since, &self.turn) {
+            (Since::Turn, Some(turn)) => git2::Oid::from_str(&turn.commit)
+                .map(Baseline::Snapshot)
+                .unwrap_or(Baseline::Head),
+            _ => Baseline::Head,
+        }
     }
 
     // ---- Loading ---------------------------------------------------------
 
-    /// Re-reads git status and the file tree, then reloads the open file.
+    /// Re-reads git status, agent state and the file tree; reloads the open file.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let root = self.root.clone();
         let is_repo = self.is_repo;
+        let since = self.since;
         self.refresh_task = Some(cx.spawn(async move |this, cx| {
-            let (changes, branch, tree) = cx
+            let result = cx
                 .background_executor()
-                .spawn(async move {
-                    let (changes, branch) = match is_repo.then(|| Repo::discover(&root)) {
-                        Some(Ok(repo)) => (repo.changes().unwrap_or_default(), repo.branch()),
-                        _ => (Vec::new(), None),
-                    };
-                    (changes, branch, FileTree::scan(&root))
-                })
+                .spawn(async move { scan(&root, is_repo, since) })
                 .await;
             this.update(cx, |this, cx| {
+                let Scan { changes, branch, tree, turn, edits } = result;
                 this.changes = changes;
                 this.branch = branch;
                 this.tree = Some(tree);
+                this.turn = turn;
+                this.edits = edits;
                 this.update_visible_nodes();
                 if std::mem::take(&mut this.first_load) {
-                    if let Some(first) = this.changes.first() {
+                    // Start on real code, not on a lockfile.
+                    let first = this
+                        .changes
+                        .iter()
+                        .find(|c| !is_generated(&c.path))
+                        .or(this.changes.first());
+                    if let Some(first) = first {
                         let path = first.path.clone();
                         this.open_file(path, cx);
                     }
@@ -195,6 +316,7 @@ impl Workspace {
 
     fn open_file(&mut self, rel: PathBuf, cx: &mut Context<Self>) {
         self.current_hunk = None;
+        self.selection = None;
         if self.pending_jump.is_none() && self.mode == Mode::Full {
             self.pending_jump = Some(Jump::FirstChange);
         }
@@ -204,15 +326,16 @@ impl Workspace {
     fn load(&mut self, rel: PathBuf, keep_position: bool, cx: &mut Context<Self>) {
         let kind = self.change_kind(&rel);
         let root = self.root.clone();
+        let baseline = self.baseline();
         self.loading = Some(rel.clone());
         cx.notify();
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let rel_bg = rel.clone();
-            let doc = cx
+            let loaded = cx
                 .background_executor()
-                .spawn(async move { read_doc(&root, &rel_bg, kind) })
+                .spawn(async move { read_doc(&root, &rel_bg, kind, baseline) })
                 .await;
-            this.update(cx, |this, cx| this.set_doc(rel, kind, doc, keep_position, cx))
+            this.update(cx, |this, cx| this.set_doc(rel, kind, loaded, keep_position, cx))
                 .ok();
         }));
     }
@@ -221,41 +344,58 @@ impl Workspace {
         &mut self,
         rel: PathBuf,
         kind: Option<ChangeKind>,
-        doc: Doc,
+        loaded: Loaded,
         keep_position: bool,
         cx: &mut Context<Self>,
     ) {
         if self.loading.as_ref() == Some(&rel) {
             self.loading = None;
         }
+        let Loaded { doc, prompt, summary } = loaded;
         // Remember what the reader was looking at, by line number.
-        let same_file = self.open.as_ref().is_some_and(|o| o.rel == rel);
-        let (anchor_line, revealed_lines) = match &self.open {
-            Some(open) if same_file && keep_position => {
-                let anchor = self
-                    .top_row()
-                    .and_then(|r| open.doc.rows.get(r))
-                    .and_then(|r| r.new_no.or(r.old_no));
-                let revealed: HashSet<u32> = open
-                    .doc
+        let previous = self.open.as_ref().filter(|o| o.rel == rel && keep_position);
+        let anchor_line = previous.and_then(|open| {
+            self.top_row()
+                .and_then(|r| open.doc.rows.get(r))
+                .and_then(|r| r.new_no.or(r.old_no))
+        });
+        let revealed_lines: HashSet<u32> = previous
+            .map(|open| {
+                open.doc
                     .rows
                     .iter()
                     .zip(&open.revealed)
                     .filter(|(_, rev)| **rev)
                     .filter_map(|(row, _)| row.new_no)
-                    .collect();
-                (anchor, revealed)
-            }
-            _ => (None, HashSet::new()),
-        };
+                    .collect()
+            })
+            .unwrap_or_default();
+        let collapsed = previous.map_or(is_generated(&rel) && doc.is_changed(), |o| o.collapsed);
+        // Keep a summary across reloads while it still applies.
+        let summary = summary.or_else(|| {
+            previous.filter(|o| o.prompt == prompt).and_then(|o| o.summary.clone())
+        });
 
         let revealed: Vec<bool> = doc
             .rows
             .iter()
             .map(|r| r.new_no.is_some_and(|n| revealed_lines.contains(&n)))
             .collect();
-        let items = doc.layout(self.mode, &revealed);
-        self.open = Some(OpenFile { rel, kind, doc, items, revealed });
+        if !keep_position {
+            self.selection = None;
+        }
+        self.open = Some(OpenFile {
+            rel,
+            kind,
+            doc,
+            items: Vec::new(),
+            revealed,
+            collapsed,
+            prompt,
+            summary,
+        });
+        self.rebuild_cards();
+        self.rerun_search();
 
         if let Some(line) = anchor_line {
             let open = self.open.as_ref().unwrap();
@@ -279,6 +419,44 @@ impl Workspace {
             }
         }
         cx.notify();
+    }
+
+    /// Recomputes annotation cards (edit notes + AI summary) and the layout.
+    fn rebuild_cards(&mut self) {
+        let Some(open) = &mut self.open else { return };
+        let mut cards = Vec::new();
+        if let Some(summary) = &open.summary {
+            let mut text = summary.overview.clone();
+            if !summary.change.is_empty() && open.doc.is_changed() {
+                text = format!("{text}  Change: {}", summary.change);
+            }
+            cards.push(Card::new(0, CardKind::Overview, &text));
+            for section in &summary.sections {
+                if let Some(row) = open.doc.rows.iter().position(|r| r.new_no == Some(section.line)) {
+                    cards.push(Card::new(row, CardKind::Summary, &section.summary));
+                }
+            }
+        }
+        let mut seen: HashSet<(usize, String)> = HashSet::new();
+        for note in self.edits.iter().filter(|n| n.file == open.rel) {
+            let row = anchor_row(&open.doc, &note.anchor).unwrap_or(0);
+            let reason = if note.reason.is_empty() {
+                format!("{} by the agent (no explanation captured)", note.tool)
+            } else {
+                note.reason.clone()
+            };
+            if seen.insert((row, reason.clone())) {
+                cards.push(Card::new(row, CardKind::Note, &reason));
+            }
+        }
+        open.doc.set_cards(cards);
+        open.items = open.doc.layout(self.mode, &open.revealed, self.show_cards);
+    }
+
+    fn relayout(&mut self) {
+        if let Some(open) = &mut self.open {
+            open.items = open.doc.layout(self.mode, &open.revealed, self.show_cards);
+        }
     }
 
     fn change_kind(&self, rel: &Path) -> Option<ChangeKind> {
@@ -346,7 +524,7 @@ impl Workspace {
             .iter()
             .find_map(|item| match item {
                 Item::Row(r) => Some(*r),
-                Item::Fold(_) => None,
+                _ => None,
             })
             .or_else(|| doc::row_for_item(&open.items, top))
     }
@@ -357,12 +535,10 @@ impl Workspace {
         }
         let anchor = self.top_row();
         self.mode = mode;
-        if let Some(open) = &mut self.open {
-            open.items = open.doc.layout(mode, &open.revealed);
-            if let Some(row) = anchor {
-                let ix = doc::item_for_row(&open.items, row);
-                self.scroll.scroll_to_item_strict(ix, ScrollStrategy::Top);
-            }
+        self.relayout();
+        if let (Some(open), Some(row)) = (&self.open, anchor) {
+            let ix = doc::item_for_row(&open.items, row);
+            self.scroll.scroll_to_item_strict(ix, ScrollStrategy::Top);
         }
         cx.notify();
     }
@@ -373,6 +549,38 @@ impl Workspace {
             Mode::Full => Mode::Diff,
         };
         self.set_mode(next, cx);
+    }
+
+    fn set_since(&mut self, since: Since, cx: &mut Context<Self>) {
+        if self.since != since {
+            self.since = since;
+            self.first_load = true;
+            self.open = None;
+            self.refresh(cx);
+            cx.notify();
+        }
+    }
+
+    fn toggle_since(&mut self, _: &ToggleSince, _: &mut Window, cx: &mut Context<Self>) {
+        if self.turn.is_none() {
+            return;
+        }
+        let next = match self.since {
+            Since::Commit => Since::Turn,
+            Since::Turn => Since::Commit,
+        };
+        self.set_since(next, cx);
+    }
+
+    fn toggle_cards(&mut self, _: &ToggleCards, _: &mut Window, cx: &mut Context<Self>) {
+        let anchor = self.top_row();
+        self.show_cards = !self.show_cards;
+        self.relayout();
+        if let (Some(open), Some(row)) = (&self.open, anchor) {
+            let ix = doc::item_for_row(&open.items, row);
+            self.scroll.scroll_to_item_strict(ix, ScrollStrategy::Top);
+        }
+        cx.notify();
     }
 
     fn go_to_hunk(&mut self, hunk: Option<usize>) {
@@ -387,7 +595,11 @@ impl Workspace {
     }
 
     fn step_change(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let count = self.open.as_ref().map_or(0, |o| o.doc.hunk_starts.len());
+        let count = self
+            .open
+            .as_ref()
+            .filter(|o| !o.collapsed)
+            .map_or(0, |o| o.doc.hunk_starts.len());
         let target = match (self.current_hunk, forward) {
             (None, true) => Some(0),
             (None, false) => count.checked_sub(1),
@@ -512,12 +724,19 @@ impl Workspace {
         cx.quit();
     }
 
-    fn reveal(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) {
+    fn reveal(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
         if let Some(open) = &mut self.open {
             for r in &mut open.revealed[range] {
                 *r = true;
             }
-            open.items = open.doc.layout(self.mode, &open.revealed);
+        }
+        self.relayout();
+        cx.notify();
+    }
+
+    fn expand_generated(&mut self, cx: &mut Context<Self>) {
+        if let Some(open) = &mut self.open {
+            open.collapsed = false;
         }
         cx.notify();
     }
@@ -529,25 +748,349 @@ impl Workspace {
         self.update_visible_nodes();
         cx.notify();
     }
+
+    fn open_folder(&mut self, _: &OpenFolder, window: &mut Window, cx: &mut Context<Self>) {
+        crate::launcher::prompt_and_open(window, cx);
+    }
+
+    // ---- Selection & clipboard -------------------------------------------
+
+    fn select_start(&mut self, pos: Pos, extend: bool, clicks: usize, cx: &mut Context<Self>) {
+        let Some(open) = &self.open else { return };
+        let text = open.doc.rows.get(pos.row).map_or("", |r| r.text.as_str());
+        self.selection = Some(match clicks {
+            2 => {
+                let w = word_at(text, pos.col);
+                Selection { anchor: Pos { row: pos.row, col: w.start }, head: Pos { row: pos.row, col: w.end } }
+            }
+            n if n >= 3 => Selection {
+                anchor: Pos { row: pos.row, col: 0 },
+                head: Pos { row: pos.row, col: text.len() },
+            },
+            _ => match self.selection {
+                Some(sel) if extend => Selection { anchor: sel.anchor, head: pos },
+                _ => Selection { anchor: pos, head: pos },
+            },
+        });
+        self.dragging = clicks == 1;
+        cx.notify();
+    }
+
+    fn select_drag(&mut self, pos: Pos, cx: &mut Context<Self>) {
+        if let Some(sel) = &mut self.selection {
+            if sel.head != pos {
+                sel.head = pos;
+                cx.notify();
+            }
+        }
+    }
+
+    /// Text of the selection, as displayed (folded and hidden rows skipped).
+    fn selected_text(&self) -> Option<String> {
+        let open = self.open.as_ref()?;
+        let sel = self.selection?;
+        let (a, b) = sel.ordered();
+        let mut lines = Vec::new();
+        for item in &open.items {
+            let Item::Row(r) = item else { continue };
+            if *r < a.row || *r > b.row {
+                continue;
+            }
+            let text = &open.doc.rows[*r].text;
+            if let Some(cols) = sel.cols_in(*r, text.len()) {
+                lines.push(text[cols].to_string());
+            } else if a == b {
+                continue;
+            }
+        }
+        (!lines.is_empty()).then(|| lines.join("\n"))
+    }
+
+    fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = self.selected_text() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = &self.open else { return };
+        let Some(last) = open.doc.rows.len().checked_sub(1) else { return };
+        self.selection = Some(Selection {
+            anchor: Pos { row: 0, col: 0 },
+            head: Pos { row: last, col: open.doc.rows[last].text.len() },
+        });
+        cx.notify();
+    }
+
+    // ---- Search ----------------------------------------------------------
+
+    fn open_search(&mut self, _: &OpenSearch, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search.is_none() {
+            // Seed with the selected word, like most editors.
+            let query = self
+                .selected_text()
+                .filter(|t| !t.contains('\n') && t.len() <= 80)
+                .unwrap_or_default();
+            self.search = Some(Search { query, matches: Vec::new(), current: None });
+            self.rerun_search();
+            self.step_search(true);
+        }
+        window.focus(&self.search_focus, cx);
+        cx.notify();
+    }
+
+    fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn rerun_search(&mut self) {
+        let (Some(search), Some(open)) = (&mut self.search, &self.open) else { return };
+        search.matches.clear();
+        search.current = None;
+        let needle = search.query.to_ascii_lowercase();
+        if needle.is_empty() {
+            return;
+        }
+        let full = self.mode == Mode::Full && open.doc.has_diff;
+        for (r, row) in open.doc.rows.iter().enumerate() {
+            if full && row.kind == RowKind::Removed {
+                continue;
+            }
+            // ASCII lowercasing keeps byte offsets valid for highlighting.
+            let hay = row.text.to_ascii_lowercase();
+            let mut from = 0;
+            while let Some(i) = hay[from..].find(&needle) {
+                let start = from + i;
+                search.matches.push((r, start..start + needle.len()));
+                from = start + needle.len().max(1);
+            }
+        }
+    }
+
+    /// Moves to the next/previous match, starting from the viewport top.
+    fn step_search(&mut self, forward: bool) {
+        let top = self.top_row().unwrap_or(0);
+        let Some(search) = &mut self.search else { return };
+        let n = search.matches.len();
+        if n == 0 {
+            return;
+        }
+        let next = match (search.current, forward) {
+            (Some(c), true) => (c + 1) % n,
+            (Some(c), false) => (c + n - 1) % n,
+            (None, true) => search.matches.iter().position(|(r, _)| *r >= top).unwrap_or(0),
+            (None, false) => search.matches.iter().rposition(|(r, _)| *r < top).unwrap_or(n - 1),
+        };
+        search.current = Some(next);
+        let row = search.matches[next].0;
+        // Unfold the match if it is hidden in diff view.
+        if let Some(open) = &mut self.open {
+            open.collapsed = false;
+            if let Some(r) = open.revealed.get_mut(row) {
+                *r = true;
+            }
+        }
+        self.relayout();
+        if let Some(open) = &self.open {
+            let ix = doc::item_for_row(&open.items, row);
+            self.scroll.scroll_to_item_strict(ix, ScrollStrategy::Center);
+        }
+    }
+
+    fn search_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let ks = &event.keystroke;
+        let Some(search) = &mut self.search else { return };
+        let ctrl = ks.modifiers.control || ks.modifiers.platform;
+        match ks.key.as_str() {
+            "escape" => return self.close_search(window, cx),
+            "enter" => {
+                self.step_search(!ks.modifiers.shift);
+                cx.notify();
+                return;
+            }
+            "backspace" => {
+                if ctrl {
+                    search.query.clear();
+                } else {
+                    search.query.pop();
+                }
+            }
+            "v" if ctrl => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                    search.query.push_str(text.lines().next().unwrap_or(""));
+                }
+            }
+            _ => match &ks.key_char {
+                Some(ch) if !ctrl && !ch.chars().any(char::is_control) => search.query.push_str(ch),
+                _ => return,
+            },
+        }
+        cx.stop_propagation();
+        self.rerun_search();
+        self.step_search(true);
+        cx.notify();
+    }
+
+    // ---- AI summaries ----------------------------------------------------
+
+    fn explain(&mut self, _: &Explain, _: &mut Window, cx: &mut Context<Self>) {
+        self.start_explain(cx);
+    }
+
+    fn start_explain(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.explaining, Explaining::Running) {
+            return;
+        }
+        let Some(open) = &self.open else { return };
+        if open.doc.rows.is_empty() || open.doc.notice.is_some() {
+            return;
+        }
+        let rel = open.rel.clone();
+        let prompt = open.prompt.clone();
+        self.explaining = Explaining::Running;
+        self.show_cards = true;
+        cx.notify();
+        self.explain_task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { summarize::summarize(&prompt) })
+                .await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(summary) => {
+                        this.explaining = Explaining::Idle;
+                        if let Some(open) = this.open.as_mut().filter(|o| o.rel == rel) {
+                            open.summary = Some(summary);
+                            this.rebuild_cards();
+                        }
+                    }
+                    Err(err) => this.explaining = Explaining::Failed(format!("{err:#}")),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
 }
 
-fn read_doc(root: &Path, rel: &Path, kind: Option<ChangeKind>) -> Doc {
-    let new = match std::fs::read(root.join(rel)) {
-        Ok(bytes) => bytes,
-        Err(_) if kind == Some(ChangeKind::Deleted) => Vec::new(),
-        Err(err) => return Doc::notice(format!("Cannot read {}: {err}", rel.display())),
+/// Everything a refresh computes off the UI thread.
+struct Scan {
+    changes: Vec<Change>,
+    branch: Option<String>,
+    tree: FileTree,
+    turn: Option<Turn>,
+    edits: Vec<EditNote>,
+}
+
+fn scan(root: &Path, is_repo: bool, since: Since) -> Scan {
+    let tree = FileTree::scan(root);
+    let Some(repo) = is_repo.then(|| Repo::discover(root).ok()).flatten() else {
+        return Scan { changes: Vec::new(), branch: None, tree, turn: None, edits: Vec::new() };
     };
-    let old = match kind {
-        None => None,
-        Some(ChangeKind::Added) => Some(String::new()),
-        Some(_) => Some(
-            Repo::discover(root)
-                .ok()
-                .and_then(|repo| repo.head_content(rel))
-                .unwrap_or_default(),
-        ),
+    let turn = agent::read_turn(repo.git_dir());
+    let edits = agent::read_edits(repo.git_dir());
+    let baseline = match (since, &turn) {
+        (Since::Turn, Some(t)) => {
+            git2::Oid::from_str(&t.commit).map(Baseline::Snapshot).unwrap_or(Baseline::Head)
+        }
+        _ => Baseline::Head,
     };
-    Doc::load(rel, old.as_deref(), &new)
+    let mut changes = repo.changes_since(baseline).unwrap_or_default();
+    for change in &mut changes {
+        change.stats = file_stats(&repo, baseline, change);
+    }
+    Scan { changes, branch: repo.branch(), tree, turn, edits }
+}
+
+fn file_stats(repo: &Repo, baseline: Baseline, change: &Change) -> Option<(usize, usize)> {
+    const LIMIT: u64 = 2 * 1024 * 1024;
+    let path = repo.root().join(&change.path);
+    let new = match change.kind {
+        ChangeKind::Deleted => String::new(),
+        _ => {
+            if std::fs::metadata(&path).ok()?.len() > LIMIT {
+                return None;
+            }
+            let bytes = std::fs::read(&path).ok()?;
+            if bytes.contains(&0) {
+                return None;
+            }
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+    };
+    let old = match change.kind {
+        ChangeKind::Added => String::new(),
+        _ => repo.content_at(baseline, &change.path).unwrap_or_default(),
+    };
+    Some(doc::line_stats(&old, &new))
+}
+
+fn read_doc(root: &Path, rel: &Path, kind: Option<ChangeKind>, baseline: Baseline) -> Loaded {
+    let doc = (|| {
+        let new = match std::fs::read(root.join(rel)) {
+            Ok(bytes) => bytes,
+            Err(_) if kind == Some(ChangeKind::Deleted) => Vec::new(),
+            Err(err) => return Doc::notice(format!("Cannot read {}: {err}", rel.display())),
+        };
+        let old = match kind {
+            None => None,
+            Some(ChangeKind::Added) => Some(String::new()),
+            Some(_) => Some(
+                Repo::discover(root)
+                    .ok()
+                    .and_then(|repo| repo.content_at(baseline, rel))
+                    .unwrap_or_default(),
+            ),
+        };
+        Doc::load(rel, old.as_deref(), &new)
+    })();
+    let lines: Vec<summarize::Line> = doc
+        .rows
+        .iter()
+        .filter_map(|r| {
+            r.new_no.map(|number| summarize::Line {
+                number,
+                text: &r.text,
+                changed: r.kind == RowKind::Added,
+            })
+        })
+        .collect();
+    let language = doc.lang.map_or("plain text", |l| l.name());
+    let prompt = summarize::prompt(rel, language, &lines);
+    let summary = summarize::cached(&prompt);
+    Loaded { doc, prompt, summary }
+}
+
+/// The row where an edit's inserted text starts.
+fn anchor_row(doc: &Doc, anchor: &str) -> Option<usize> {
+    let first = anchor
+        .lines()
+        .map(|l| doc::normalize(l).trim().to_owned())
+        .find(|l| l.len() >= 3)?;
+    let rows = &doc.rows;
+    rows.iter()
+        .position(|r| r.kind == RowKind::Added && r.text.trim() == first)
+        .or_else(|| rows.iter().position(|r| r.new_no.is_some() && r.text.trim() == first))
+        .or_else(|| rows.iter().position(|r| r.new_no.is_some() && r.text.contains(&first)))
+}
+
+/// Byte range of the word around `col`.
+fn word_at(text: &str, col: usize) -> Range<usize> {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let col = col.min(text.len());
+    let start = text[..col]
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| is_word(*c))
+        .last()
+        .map_or(col, |(i, _)| i);
+    let end = text[col..]
+        .char_indices()
+        .find(|(_, c)| !is_word(*c))
+        .map_or(text.len(), |(i, _)| col + i);
+    start..end
 }
 
 /// Paths whose changes never affect what we show.
@@ -556,8 +1099,8 @@ fn is_noise(path: &Path) -> bool {
     for c in path.components() {
         let s = c.as_os_str();
         if in_git {
-            // Inside .git only the index, HEAD and refs matter.
-            return !(s == "index" || s == "HEAD" || s == "refs");
+            // Inside .git only the index, HEAD, refs and our own state matter.
+            return !(s == "index" || s == "HEAD" || s == "refs" || s == "codelens");
         }
         if s == ".git" {
             in_git = true;
@@ -566,6 +1109,16 @@ fn is_noise(path: &Path) -> bool {
         }
     }
     false
+}
+
+/// Folder picker for "Open Folder…"; shared with the launcher.
+pub fn folder_prompt(cx: &App) -> futures::channel::oneshot::Receiver<anyhow::Result<Option<Vec<PathBuf>>>> {
+    cx.prompt_for_paths(PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: Some("Open in codelens".into()),
+    })
 }
 
 #[cfg(test)]
@@ -579,6 +1132,26 @@ mod tests {
         assert!(is_noise(Path::new("/r/.git/objects/ab/cd")));
         assert!(!is_noise(Path::new("/r/.git/index")));
         assert!(!is_noise(Path::new("/r/.git/refs/heads/main")));
+        assert!(!is_noise(Path::new("/r/.git/codelens/edits.jsonl")));
         assert!(!is_noise(Path::new("/r/src/main.rs")));
+    }
+
+    #[test]
+    fn words_and_selection() {
+        assert_eq!(word_at("let total = 1;", 6), 4..9);
+        assert_eq!(word_at("a.b", 1), 0..1);
+        assert_eq!(word_at("a . b", 2), 2..2);
+        let sel = Selection { anchor: Pos { row: 3, col: 4 }, head: Pos { row: 1, col: 2 } };
+        assert_eq!(sel.cols_in(1, 10), Some(2..10));
+        assert_eq!(sel.cols_in(2, 10), Some(0..10));
+        assert_eq!(sel.cols_in(3, 10), Some(0..4));
+        assert_eq!(sel.cols_in(4, 10), None);
+    }
+
+    #[test]
+    fn notes_anchor_to_inserted_line() {
+        let doc = Doc::build(None, Some("a\nb\n"), "a\n\tlet x = 1;\nb\n");
+        assert_eq!(anchor_row(&doc, "\tlet x = 1;\n"), Some(1));
+        assert_eq!(anchor_row(&doc, ""), None);
     }
 }

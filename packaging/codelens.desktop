@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=codelens
+GenericName=Code Review
+Comment=Read and review what your AI agents changed
+Exec=codelens %F
+Icon=codelens
+Terminal=false
+Categories=Development;IDE;
+StartupWMClass=codelens
+MimeType=inode/directory;

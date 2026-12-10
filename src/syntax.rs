@@ -20,6 +20,7 @@ pub enum Lang {
     Java,
     Css,
     Html,
+    Json,
 }
 
 impl Lang {
@@ -35,6 +36,7 @@ impl Lang {
             "java" => Lang::Java,
             "css" | "scss" | "less" => Lang::Css,
             "html" | "htm" => Lang::Html,
+            "json" | "jsonc" | "json5" => Lang::Json,
             _ => return None,
         })
     }
@@ -50,6 +52,7 @@ impl Lang {
             Lang::Java => "Java",
             Lang::Css => "CSS",
             Lang::Html => "HTML",
+            Lang::Json => "JSON",
         }
     }
 }
@@ -81,6 +84,7 @@ pub const CAPTURE_NAMES: &[&str] = &[
     "variable.builtin",
     "variable.parameter",
     "embedded",
+    "string.special.key",
 ];
 
 /// Index into [`CAPTURE_NAMES`].
@@ -99,6 +103,7 @@ struct Configs {
     java: HighlightConfiguration,
     css: HighlightConfiguration,
     html: HighlightConfiguration,
+    json: HighlightConfiguration,
 }
 
 fn build(
@@ -180,6 +185,13 @@ fn configs() -> &'static Configs {
                 tree_sitter_html::INJECTIONS_QUERY,
                 "",
             ),
+            json: build(
+                tree_sitter_json::LANGUAGE.into(),
+                "json",
+                tree_sitter_json::HIGHLIGHTS_QUERY,
+                "",
+                "",
+            ),
         }
     })
 }
@@ -196,6 +208,7 @@ fn config_for(lang: Lang) -> &'static HighlightConfiguration {
         Lang::Java => &c.java,
         Lang::Css => &c.css,
         Lang::Html => &c.html,
+        Lang::Json => &c.json,
     }
 }
 
@@ -212,6 +225,7 @@ fn injection(name: &str) -> Option<&'static HighlightConfiguration> {
         "python" => Some(&c.python),
         "go" => Some(&c.go),
         "java" => Some(&c.java),
+        "json" => Some(&c.json),
         _ => None,
     }
 }
@@ -289,6 +303,7 @@ mod tests {
             (Lang::Java, "class A { void f() { int x = 1; } }"),
             (Lang::Css, ".a { color: red; }"),
             (Lang::Html, "<div><script>let a = 1;</script><style>.a{}</style></div>"),
+            (Lang::Json, "{\"a\": [1, true, null]}"),
         ];
         for (lang, src) in samples {
             let spans = highlight(Some(lang), src);

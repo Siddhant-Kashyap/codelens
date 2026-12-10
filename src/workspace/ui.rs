@@ -15,15 +15,16 @@ use std::path::Path;
 
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement,
-    ListHorizontalSizingBehavior, ParentElement, Render, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, StyledText, Window, div, prelude::FluentBuilder, px,
-    uniform_list,
+    KeyContext, ListHorizontalSizingBehavior, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText,
+    Window, div, prelude::FluentBuilder, px, uniform_list,
 };
 
-use super::{Tab, Workspace};
-use crate::doc::{Item, Mode, Row, RowKind};
+use super::{Explaining, Pos, Since, Tab, Workspace};
+use crate::doc::{CardKind, Item, Mode, RowKind};
 use crate::git::ChangeKind;
 use crate::theme::{self, Theme, file_badge};
+use crate::{chrome, highlight};
 
 const ACTIVITY_W: f32 = 52.;
 const SIDEBAR_W: f32 = 288.;
@@ -56,6 +57,7 @@ impl Workspace {
                         .items_center()
                         .justify_center()
                         .text_size(px(18.))
+                        .font_family(theme::CODE_FONT)
                         .text_color(if active { Theme::text() } else { Theme::text_faint() })
                         .when(active, |d| d.bg(Theme::accent_soft()))
                         .hover(|s| s.text_color(Theme::text()))
@@ -128,7 +130,7 @@ impl Workspace {
                     .child("cl"),
             )
             .child(item("act-changes", "±", Tab::Changes, Some(self.changes.len())))
-            .child(item("act-files", "☰", Tab::Files, None))
+            .child(item("act-files", "≡", Tab::Files, None))
             .into_any_element()
     }
 
@@ -249,8 +251,104 @@ impl Workspace {
             .border_r_1()
             .border_color(Theme::border())
             .child(header)
+            .when(self.tab == Tab::Changes, |d| d.children(self.render_turn_banner(cx)))
             .child(div().flex_1().min_h_0().flex().flex_col().pb_2().child(body))
             .into_any_element()
+    }
+
+    /// The agent's current turn: its prompt, status, and a switch between
+    /// "everything since the last commit" and "only this turn".
+    fn render_turn_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let turn = self.turn.as_ref()?;
+        let running = turn.is_running();
+        let ago = ago(turn.ended.unwrap_or(turn.started));
+        let status = if running {
+            "Agent working".to_string()
+        } else {
+            format!("Turn finished {ago}")
+        };
+        let segment = |id: &'static str, label: &'static str, since: Since, active: bool| {
+            div()
+                .id(id)
+                .flex_1()
+                .h_full()
+                .rounded_md()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .text_size(px(11.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .when(active, |d| d.bg(Theme::raised()).text_color(Theme::text()))
+                .when(!active, |d| {
+                    d.text_color(Theme::text_muted()).hover(|s| s.text_color(Theme::text()))
+                })
+                .child(label)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_since(since, cx)))
+        };
+        Some(
+            div()
+                .mx(px(10.))
+                .mb(px(8.))
+                .p(px(10.))
+                .rounded_lg()
+                .bg(Theme::accent_soft())
+                .border_1()
+                .border_color(Theme::accent_border())
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(7.))
+                        .child(
+                            div()
+                                .size(px(7.))
+                                .rounded_full()
+                                .bg(if running { Theme::added() } else { Theme::text_faint() }),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(if running { Theme::added() } else { Theme::text_muted() })
+                                .child(status),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(Theme::text())
+                        .line_height(px(17.))
+                        .child(truncate(&turn.prompt, 140)),
+                )
+                .child(
+                    div()
+                        .h(px(26.))
+                        .p(px(2.))
+                        .rounded_lg()
+                        .bg(Theme::chrome())
+                        .flex()
+                        .flex_row()
+                        .gap(px(2.))
+                        .child(segment(
+                            "since-turn",
+                            "This turn",
+                            Since::Turn,
+                            self.since == Since::Turn,
+                        ))
+                        .child(segment(
+                            "since-commit",
+                            "Since commit",
+                            Since::Commit,
+                            self.since == Since::Commit,
+                        )),
+                )
+                .into_any_element(),
+        )
     }
 
     fn render_change(&self, ix: usize, cx: &mut Context<Self>) -> impl IntoElement {
@@ -287,6 +385,23 @@ impl Workspace {
                     .text_color(Theme::text_faint())
                     .child(dir),
             )
+            .when_some(change.stats.filter(|(a, d)| a + d > 0), |row, (adds, dels)| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_row()
+                        .gap(px(4.))
+                        .font_family(theme::CODE_FONT)
+                        .text_size(px(10.5))
+                        .when(adds > 0, |d| {
+                            d.child(div().text_color(Theme::added()).child(format!("+{adds}")))
+                        })
+                        .when(dels > 0, |d| {
+                            d.child(div().text_color(Theme::removed()).child(format!("−{dels}")))
+                        }),
+                )
+            })
             .child(
                 div()
                     .flex_none()
@@ -471,7 +586,8 @@ impl Workspace {
             );
         }
 
-        let hunks = open.doc.hunk_starts.len();
+        let hunks = if open.collapsed { 0 } else { open.doc.hunk_starts.len() };
+        let explain = self.render_explain_button(cx);
         let nav = |id: &'static str, glyph: &'static str, forward: bool| {
             div()
                 .id(id)
@@ -512,10 +628,15 @@ impl Workspace {
                 |d, (label, color)| d.child(pill(label, color)),
             )
             .when(open.doc.is_changed(), |d| {
-                d.child(stat_pill(format!("+{}", open.doc.additions), Theme::added()))
-                    .child(stat_pill(format!("−{}", open.doc.deletions), Theme::removed()))
+                d.when(open.doc.additions > 0, |d| {
+                    d.child(stat_pill(format!("+{}", open.doc.additions), Theme::added()))
+                })
+                .when(open.doc.deletions > 0, |d| {
+                    d.child(stat_pill(format!("−{}", open.doc.deletions), Theme::removed()))
+                })
             })
             .child(div().flex_1())
+            .child(explain)
             .when(hunks > 0, |d| {
                 let label = match self.current_hunk {
                     Some(h) => format!("{} / {hunks}", h + 1),
@@ -556,11 +677,14 @@ impl Workspace {
         if open.doc.rows.is_empty() {
             return message("Empty file").into_any_element();
         }
+        if open.collapsed {
+            return self.render_collapsed(cx).into_any_element();
+        }
         if open.items.is_empty() {
             return message("This file was deleted. Press D to see what was removed.")
                 .into_any_element();
         }
-        uniform_list(
+        let list = uniform_list(
             "code",
             open.items.len(),
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
@@ -573,16 +697,207 @@ impl Workspace {
         .pt(px(6.))
         .font_family(theme::CODE_FONT)
         .text_size(theme::CODE_SIZE)
-        .line_height(theme::LINE_HEIGHT)
-        .into_any_element()
+        .line_height(theme::LINE_HEIGHT);
+        div()
+            .size_full()
+            .relative()
+            .child(list)
+            .children(self.render_search_bar(cx))
+            .into_any_element()
+    }
+
+    /// Lockfiles and other generated files: a summary instead of 1000s of lines.
+    fn render_collapsed(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let open = self.open.as_ref().unwrap();
+        div().size_full().flex().items_center().justify_center().child(
+            div()
+                .w(px(440.))
+                .p_5()
+                .rounded_xl()
+                .bg(Theme::raised())
+                .border_1()
+                .border_color(Theme::border_strong())
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(badge(&open.rel))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(file_name(&open.rel))),
+                )
+                .child(
+                    div()
+                        .text_color(Theme::text_muted())
+                        .line_height(px(19.))
+                        .child(
+                            "Generated file. It changes as a side effect of installs and \
+                             builds, so it is collapsed to keep the review on real code.",
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(stat_pill(format!("+{}", open.doc.additions), Theme::added()))
+                        .child(stat_pill(format!("−{}", open.doc.deletions), Theme::removed()))
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .id("expand-generated")
+                                .px_3()
+                                .h(px(28.))
+                                .rounded_md()
+                                .flex()
+                                .items_center()
+                                .cursor_pointer()
+                                .border_1()
+                                .border_color(Theme::accent_border())
+                                .text_color(Theme::cyan())
+                                .hover(|s| s.bg(Theme::accent_soft()))
+                                .child("Show diff")
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.expand_generated(cx)
+                                })),
+                        ),
+                ),
+        )
+    }
+
+    fn render_explain_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let has_summary = self.open.as_ref().is_some_and(|o| o.summary.is_some());
+        let (label, color, busy) = match &self.explaining {
+            Explaining::Running => ("Explaining…".to_string(), Theme::cyan(), true),
+            Explaining::Failed(err) => (format!("Retry explain · {}", truncate(err, 60)), Theme::removed(), false),
+            Explaining::Idle if has_summary => ("Explained".to_string(), Theme::text_muted(), false),
+            Explaining::Idle => ("Explain".to_string(), Theme::cyan(), false),
+        };
+        div()
+            .id("explain")
+            .px(px(10.))
+            .h(px(22.))
+            .rounded_md()
+            .flex()
+            .items_center()
+            .gap_1()
+            .cursor_pointer()
+            .border_1()
+            .border_color(if busy { Theme::accent_border() } else { Theme::border_strong() })
+            .when(busy, |d| d.bg(Theme::accent_soft()))
+            .hover(|s| s.bg(Theme::accent_soft()))
+            .text_size(px(11.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(color)
+            .child(label)
+            .child(div().text_color(Theme::text_faint()).child("E"))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.start_explain(cx)))
+            .into_any_element()
+    }
+
+    fn render_search_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let search = self.search.as_ref()?;
+        let count = match (search.current, search.matches.len()) {
+            (_, 0) if !search.query.is_empty() => "No results".to_string(),
+            (_, 0) => String::new(),
+            (Some(c), n) => format!("{} of {n}", c + 1),
+            (None, n) => format!("{n} found"),
+        };
+        let button = |id: &'static str, glyph: &'static str| {
+            div()
+                .id(id)
+                .size(px(22.))
+                .rounded_md()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .text_color(Theme::text_muted())
+                .hover(|s| s.bg(Theme::hover()).text_color(Theme::text()))
+                .child(glyph)
+        };
+        Some(
+            div()
+                .absolute()
+                .top(px(8.))
+                .right(px(18.))
+                .w(px(380.))
+                .h(px(36.))
+                .px_2()
+                .rounded_lg()
+                .bg(Theme::raised())
+                .border_1()
+                .border_color(Theme::accent_border())
+                .shadow_lg()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .font_family(theme::UI_FONT)
+                .text_size(px(12.5))
+                .child(
+                    div()
+                        .id("search-input")
+                        .key_context("SearchInput")
+                        .track_focus(&self.search_focus)
+                        .on_key_down(cx.listener(|this, e, window, cx| this.search_key(e, window, cx)))
+                        .flex_1()
+                        .h(px(26.))
+                        .px_2()
+                        .rounded_md()
+                        .bg(Theme::chrome())
+                        .flex()
+                        .items_center()
+                        .font_family(theme::CODE_FONT)
+                        .text_color(Theme::text())
+                        .child(search.query.clone())
+                        // Caret
+                        .child(div().ml(px(1.)).w(px(1.5)).h(px(15.)).bg(Theme::cyan()))
+                        .when(search.query.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .ml_1()
+                                    .font_family(theme::UI_FONT)
+                                    .text_color(Theme::text_faint())
+                                    .child("Find in file"),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .min_w(px(62.))
+                        .flex()
+                        .justify_end()
+                        .text_size(px(11.5))
+                        .text_color(Theme::text_muted())
+                        .child(count),
+                )
+                .child(button("search-prev", "↑").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.step_search(false);
+                    cx.notify();
+                })))
+                .child(button("search-next", "↓").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.step_search(true);
+                    cx.notify();
+                })))
+                .child(button("search-close", "×").on_click(cx.listener(
+                    |this, _: &ClickEvent, window, cx| this.close_search(window, cx),
+                )))
+                .into_any_element(),
+        )
     }
 
     fn render_item(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let open = self.open.as_ref().unwrap();
         let diff_view = self.mode == Mode::Diff && open.doc.has_diff;
         match &open.items[ix] {
-            Item::Row(r) => {
-                render_row(&open.doc.rows[*r], ix, diff_view, open.doc.has_diff).into_any_element()
+            Item::Row(r) => self.render_row(*r, ix, diff_view, cx).into_any_element(),
+            Item::Card { card, line, .. } => {
+                self.render_card_line(*card, *line, ix, diff_view).into_any_element()
             }
             Item::Fold(range) => {
                 let range = range.clone();
@@ -619,7 +934,7 @@ impl Workspace {
                             .text_size(px(11.))
                             .text_color(Theme::cyan())
                             .hover(|s| s.bg(Theme::selected()))
-                            .child("⇕")
+                            .child("↕")
                             .child(format!(
                                 "{count} unchanged line{}",
                                 if count == 1 { "" } else { "s" }
@@ -751,38 +1066,236 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    fn render_row(&self, r: usize, ix: usize, diff_view: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let open = self.open.as_ref().unwrap();
+        let row = &open.doc.rows[r];
+        let has_diff = open.doc.has_diff;
+        let modified_color = if row.modified { Theme::modified() } else { Theme::added() };
+        let (bg, gutter_bg, bar, sign, num_color) = match row.kind {
+            RowKind::Context => (None, Theme::gutter_bg(), None, " ", Theme::line_no()),
+            RowKind::Added if diff_view => (
+                Some(Theme::added_bg()),
+                Theme::added_gutter(),
+                Some(Theme::added()),
+                "+",
+                Theme::added(),
+            ),
+            RowKind::Added => (None, Theme::gutter_bg(), Some(modified_color), " ", modified_color),
+            RowKind::Removed => (
+                Some(Theme::removed_bg()),
+                Theme::removed_gutter(),
+                Some(Theme::removed()),
+                "−",
+                Theme::removed(),
+            ),
+        };
+        let line_no = |n: Option<u32>| {
+            div()
+                .w(px(GUTTER_NUM_W))
+                .pr(px(12.))
+                .flex()
+                .justify_end()
+                .child(n.map(|n| n.to_string()).unwrap_or_default())
+        };
+
+        // Background layers, lowest first: changed words, search, selection.
+        let mut layers: Vec<(std::ops::Range<usize>, Hsla)> = Vec::new();
+        let show_emph = diff_view || row.kind == RowKind::Added;
+        if show_emph {
+            let emph = match row.kind {
+                RowKind::Removed => theme::ca(0xff5c7a4d),
+                _ => theme::ca(0x3ee08f45),
+            };
+            layers.extend(row.emph.iter().map(|range| (range.clone(), emph)));
+        }
+        if let Some(search) = &self.search {
+            for (i, (mr, range)) in search.matches.iter().enumerate() {
+                if *mr == r {
+                    let current = search.current == Some(i);
+                    let color = if current { theme::ca(0xffb020b3) } else { theme::ca(0xffd47940) };
+                    layers.push((range.clone(), color));
+                }
+            }
+        }
+        let selected = self.selection.and_then(|sel| sel.cols_in(r, row.text.len()));
+        if let Some(cols) = &selected {
+            layers.push((cols.clone(), theme::ca(0x3a8dde66)));
+        }
+        let highlights = highlight::compose(row.text.len(), &row.spans, &layers);
+        let text = StyledText::new(SharedString::from(row.text.clone())).with_highlights(highlights);
+        let layout = text.layout().clone();
+        let layout_drag = layout.clone();
+        let deletion_marker = has_diff && !diff_view && row.deleted_above;
+        // A fully selected empty line still shows as selected.
+        let whole_line_selected =
+            selected.as_ref().is_some_and(|c| row.text.is_empty() && c.start == 0)
+                || self.selection.is_some_and(|sel| {
+                    let (a, b) = sel.ordered();
+                    a.row < r && r < b.row
+                });
+
+        div()
+            .id(("row", ix))
+            .h(theme::LINE_HEIGHT)
+            .w_full()
+            .flex()
+            .flex_row()
+            .cursor_text()
+            .when_some(bg, |d, bg| d.bg(bg))
+            .when(bg.is_none(), |d| d.hover(|s| s.bg(Theme::row_hover())))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    let col = match layout.index_for_position(e.position) {
+                        Ok(i) | Err(i) => i,
+                    };
+                    window.focus(&this.focus, cx);
+                    this.select_start(Pos { row: r, col }, e.modifiers.shift, e.click_count, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                if !this.dragging {
+                    return;
+                }
+                if e.pressed_button != Some(MouseButton::Left) {
+                    this.dragging = false;
+                    return;
+                }
+                let col = match layout_drag.index_for_position(e.position) {
+                    Ok(i) | Err(i) => i,
+                };
+                this.select_drag(Pos { row: r, col }, cx);
+            }))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .text_size(px(12.))
+                    .text_color(num_color)
+                    .bg(gutter_bg)
+                    .when(diff_view, |d| d.child(line_no(row.old_no)))
+                    .child(line_no(row.new_no)),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(3.))
+                    .h_full()
+                    .relative()
+                    .when_some(bar, |d, c| d.bg(c))
+                    .when(deletion_marker, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(-3.))
+                                .left_0()
+                                .w(px(9.))
+                                .h(px(6.))
+                                .rounded_r_md()
+                                .bg(Theme::removed()),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(22.))
+                    .flex()
+                    .justify_center()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(match row.kind {
+                        RowKind::Added => Theme::added(),
+                        RowKind::Removed => Theme::removed(),
+                        RowKind::Context => Theme::text_faint(),
+                    })
+                    .child(if diff_view { sign } else { "" }),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .min_w(px(8.))
+                    .pr_8()
+                    .whitespace_nowrap()
+                    .text_color(Theme::text())
+                    .when(whole_line_selected, |d| d.bg(theme::ca(0x3a8dde33)))
+                    .child(text),
+            )
+    }
+
+    /// One line of an annotation card. Consecutive lines form one block.
+    fn render_card_line(&self, card: usize, line: usize, ix: usize, diff_view: bool) -> impl IntoElement {
+        let open = self.open.as_ref().unwrap();
+        let card = &open.doc.cards[card];
+        let last = line + 1 == card.lines.len();
+        let (label, color) = match card.kind {
+            CardKind::Overview => ("AI · FILE", Theme::cyan()),
+            CardKind::Summary => ("AI · BLOCK", theme::c(0xa78bfa)),
+            CardKind::Note => ("◆ AGENT", theme::c(0xffb86b)),
+        };
+        let gutter = if diff_view { GUTTER_NUM_W * 2. } else { GUTTER_NUM_W };
+        div()
+            .id(("card", ix))
+            .h(theme::LINE_HEIGHT)
+            .w_full()
+            .flex()
+            .flex_row()
+            .child(div().w(px(gutter + 3.)).h_full().flex_none().bg(Theme::gutter_bg()))
+            .child(
+                div()
+                    .ml(px(14.))
+                    .mr(px(24.))
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .bg(Hsla { a: 0.07, ..color })
+                    .border_l_2()
+                    .border_color(color)
+                    .when(line == 0, |d| d.rounded_tr_md())
+                    .when(last, |d| d.rounded_br_md())
+                    .child(
+                        div()
+                            .w(px(74.))
+                            .flex_none()
+                            .pl(px(10.))
+                            .font_family(theme::UI_FONT)
+                            .text_size(px(9.5))
+                            .font_weight(FontWeight::EXTRA_BOLD)
+                            .text_color(color)
+                            .child(if line == 0 { label } else { "" }),
+                    )
+                    .child(
+                        div()
+                            .whitespace_nowrap()
+                            .font_family(theme::UI_FONT)
+                            .text_size(px(12.5))
+                            .text_color(c_text_soft())
+                            .child(card.lines[line].clone()),
+                    ),
+            )
+    }
+}
+
 impl Render for Workspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let activity = self.render_activity_bar(cx);
         let sidebar = self.render_sidebar(cx);
         let tabs = self.render_tab_bar(cx);
         let crumbs = self.render_breadcrumbs(cx);
         let code = self.render_code(cx);
-        div()
-            .key_context("Workspace")
-            .track_focus(&self.focus)
-            .on_action(cx.listener(Self::toggle_mode))
-            .on_action(cx.listener(Self::next_change))
-            .on_action(cx.listener(Self::prev_change))
-            .on_action(cx.listener(Self::next_file))
-            .on_action(cx.listener(Self::prev_file))
-            .on_action(cx.listener(Self::on_refresh))
-            .on_action(cx.listener(Self::show_changes))
-            .on_action(cx.listener(Self::show_files))
-            .on_action(cx.listener(Self::scroll_up))
-            .on_action(cx.listener(Self::scroll_down))
-            .on_action(cx.listener(Self::page_up))
-            .on_action(cx.listener(Self::page_down))
-            .on_action(cx.listener(Self::scroll_top))
-            .on_action(cx.listener(Self::scroll_bottom))
-            .on_action(cx.listener(Self::quit))
+        let mut context = KeyContext::default();
+        context.add("Workspace");
+        if self.search_focus.is_focused(window) {
+            context.add("searching");
+        }
+        let body = div()
             .size_full()
             .flex()
             .flex_col()
-            .bg(Theme::editor_bg())
-            .text_color(Theme::text())
-            .font_family(theme::UI_FONT)
-            .text_size(theme::UI_SIZE)
             .child(
                 div()
                     .flex()
@@ -803,112 +1316,46 @@ impl Render for Workspace {
                             .child(div().flex_1().min_h_0().bg(Theme::editor_bg()).child(code)),
                     ),
             )
-            .child(self.render_status())
+            .child(self.render_status());
+        div()
+            .key_context(context)
+            .track_focus(&self.focus)
+            .on_action(cx.listener(Self::toggle_mode))
+            .on_action(cx.listener(Self::next_change))
+            .on_action(cx.listener(Self::prev_change))
+            .on_action(cx.listener(Self::next_file))
+            .on_action(cx.listener(Self::prev_file))
+            .on_action(cx.listener(Self::on_refresh))
+            .on_action(cx.listener(Self::show_changes))
+            .on_action(cx.listener(Self::show_files))
+            .on_action(cx.listener(Self::scroll_up))
+            .on_action(cx.listener(Self::scroll_down))
+            .on_action(cx.listener(Self::page_up))
+            .on_action(cx.listener(Self::page_down))
+            .on_action(cx.listener(Self::scroll_top))
+            .on_action(cx.listener(Self::scroll_bottom))
+            .on_action(cx.listener(Self::quit))
+            .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(Self::open_search))
+            .on_action(cx.listener(Self::explain))
+            .on_action(cx.listener(Self::toggle_cards))
+            .on_action(cx.listener(Self::toggle_since))
+            .on_action(cx.listener(Self::open_folder))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.dragging = false),
+            )
+            .size_full()
+            .bg(Theme::editor_bg())
+            .text_color(Theme::text())
+            .font_family(theme::UI_FONT)
+            .text_size(theme::UI_SIZE)
+            .child(chrome::frame(window, self.title().into(), body.into_any_element()))
     }
 }
 
 // ---- Pieces --------------------------------------------------------------
-
-fn render_row(row: &Row, ix: usize, diff_view: bool, has_diff: bool) -> impl IntoElement {
-    let modified_color = if row.modified { Theme::modified() } else { Theme::added() };
-    let (bg, gutter_bg, bar, sign, num_color) = match row.kind {
-        RowKind::Context => (None, Theme::gutter_bg(), None, " ", Theme::line_no()),
-        RowKind::Added if diff_view => (
-            Some(Theme::added_bg()),
-            Theme::added_gutter(),
-            Some(Theme::added()),
-            "+",
-            Theme::added(),
-        ),
-        RowKind::Added => (None, Theme::gutter_bg(), Some(modified_color), " ", modified_color),
-        RowKind::Removed => (
-            Some(Theme::removed_bg()),
-            Theme::removed_gutter(),
-            Some(Theme::removed()),
-            "−",
-            Theme::removed(),
-        ),
-    };
-    let line_no = |n: Option<u32>| {
-        div()
-            .w(px(GUTTER_NUM_W))
-            .pr(px(12.))
-            .flex()
-            .justify_end()
-            .child(n.map(|n| n.to_string()).unwrap_or_default())
-    };
-    let highlights: Vec<_> = row
-        .spans
-        .iter()
-        .filter(|(range, _)| range.end <= row.text.len())
-        .map(|(range, class)| (range.clone(), theme::syntax_style(*class)))
-        .collect();
-    let text = StyledText::new(SharedString::from(row.text.clone())).with_highlights(highlights);
-    let deletion_marker = has_diff && !diff_view && row.deleted_above;
-
-    div()
-        .id(("row", ix))
-        .h(theme::LINE_HEIGHT)
-        .w_full()
-        .flex()
-        .flex_row()
-        .when_some(bg, |d, bg| d.bg(bg))
-        .when(bg.is_none(), |d| d.hover(|s| s.bg(Theme::row_hover())))
-        .child(
-            div()
-                .flex_none()
-                .flex()
-                .flex_row()
-                .items_center()
-                .text_size(px(12.))
-                .text_color(num_color)
-                .bg(gutter_bg)
-                .when(diff_view, |d| d.child(line_no(row.old_no)))
-                .child(line_no(row.new_no)),
-        )
-        .child(
-            div()
-                .flex_none()
-                .w(px(3.))
-                .h_full()
-                .relative()
-                .when_some(bar, |d, c| d.bg(c))
-                .when(deletion_marker, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .top(px(-3.))
-                            .left_0()
-                            .w(px(9.))
-                            .h(px(6.))
-                            .rounded_r_md()
-                            .bg(Theme::removed()),
-                    )
-                }),
-        )
-        .child(
-            div()
-                .flex_none()
-                .w(px(22.))
-                .flex()
-                .justify_center()
-                .font_weight(FontWeight::BOLD)
-                .text_color(match row.kind {
-                    RowKind::Added => Theme::added(),
-                    RowKind::Removed => Theme::removed(),
-                    RowKind::Context => Theme::text_faint(),
-                })
-                .child(if diff_view { sign } else { "" }),
-        )
-        .child(
-            div()
-                .flex_none()
-                .pr_8()
-                .whitespace_nowrap()
-                .text_color(Theme::text())
-                .child(text),
-        )
-}
 
 fn sidebar_row(id: (&'static str, usize), selected: bool) -> Stateful<Div> {
     div()
@@ -993,6 +1440,30 @@ fn message(text: impl Into<SharedString>) -> Div {
         .justify_center()
         .text_color(Theme::text_muted())
         .child(text.into())
+}
+
+fn truncate(text: &str, max: usize) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= max {
+        flat
+    } else {
+        flat.chars().take(max).collect::<String>() + "…"
+    }
+}
+
+/// "just now", "3 min ago", "2 h ago".
+fn ago(unix: u64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let secs = now.saturating_sub(unix);
+    match secs {
+        0..=59 => "just now".into(),
+        60..=3599 => format!("{} min ago", secs / 60),
+        3600..=86399 => format!("{} h ago", secs / 3600),
+        _ => format!("{} d ago", secs / 86400),
+    }
 }
 
 fn c_text_soft() -> Hsla {
