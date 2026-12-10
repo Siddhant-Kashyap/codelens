@@ -83,7 +83,11 @@ jobs:
           cp codelens codelens-${GITHUB_REF_NAME}-macos-universal/bin/
           tar -czf codelens-${GITHUB_REF_NAME}-macos-universal.tar.gz codelens-${GITHUB_REF_NAME}-macos-universal
       - uses: actions/upload-artifact@v4
-        with: { name: macos, path: "codelens-*" }
+        with:
+          name: macos
+          path: |
+            codelens-*.zip
+            codelens-*.tar.gz
 
   windows:
     name: Windows x86_64
@@ -108,8 +112,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { path: dist, merge-multiple: true }
       - name: Checksums
-        run: cd dist && sha256sum codelens-* > SHA256SUMS.txt && cat SHA256SUMS.txt
+        run: |
+          cd dist
+          ls -la
+          find . -maxdepth 1 -type f -name 'codelens-*' -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes --title "codelens $GITHUB_REF_NAME"
+        run: gh release create "$GITHUB_REF_NAME" $(find dist -maxdepth 1 -type f) --repo "$GITHUB_REPOSITORY" --generate-notes --title "codelens $GITHUB_REF_NAME"
