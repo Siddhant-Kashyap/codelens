@@ -773,7 +773,7 @@ impl Workspace {
         let has_summary = self.open.as_ref().is_some_and(|o| o.summary.is_some());
         let (label, color, busy) = match &self.explaining {
             Explaining::Running => ("Explaining…".to_string(), Theme::cyan(), true),
-            Explaining::Failed(err) => (format!("Retry explain · {}", truncate(err, 60)), Theme::removed(), false),
+            Explaining::Failed(_) => ("Retry explain".to_string(), Theme::removed(), false),
             Explaining::Idle if has_summary => ("Explained".to_string(), Theme::text_muted(), false),
             Explaining::Idle => ("Explain".to_string(), Theme::cyan(), false),
         };
@@ -797,6 +797,50 @@ impl Workspace {
             .child(div().text_color(Theme::text_faint()).child("E"))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.start_explain(cx)))
             .into_any_element()
+    }
+
+    /// Why Explain failed (e.g. not signed in to Claude Code), in full.
+    fn render_explain_error(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Explaining::Failed(err) = &self.explaining else { return None };
+        Some(
+            div()
+                .flex_none()
+                .px_4()
+                .py(px(8.))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .bg(Theme::removed_bg())
+                .border_b_1()
+                .border_color(Theme::border())
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(Theme::removed())
+                        .child("EXPLAIN FAILED"),
+                )
+                .child(div().flex_1().min_w_0().text_color(Theme::text()).child(err.clone()))
+                .child(
+                    div()
+                        .id("dismiss-explain-error")
+                        .px_2()
+                        .h(px(22.))
+                        .rounded_md()
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .text_color(Theme::text_muted())
+                        .hover(|s| s.bg(Theme::hover()).text_color(Theme::text()))
+                        .child("Dismiss")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.explaining = super::Explaining::Idle;
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 
     fn render_search_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1313,6 +1357,7 @@ impl Render for Workspace {
                             .flex_col()
                             .child(tabs)
                             .child(crumbs)
+                            .children(self.render_explain_error(cx))
                             .child(div().flex_1().min_h_0().bg(Theme::editor_bg()).child(code)),
                     ),
             )

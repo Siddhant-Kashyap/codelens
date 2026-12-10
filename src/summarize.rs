@@ -104,7 +104,12 @@ pub fn summarize(prompt: &str) -> Result<Summary> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("could not run `claude`. Is Claude Code installed and on PATH?")?;
+        .map_err(|err| match err.kind() {
+            std::io::ErrorKind::NotFound => anyhow::anyhow!(
+                "Claude Code is not installed. Install it, sign in with `claude`, then retry."
+            ),
+            _ => anyhow::anyhow!("could not run `claude`: {err}"),
+        })?;
     child.stdin.take().unwrap().write_all(prompt.as_bytes())?;
 
     let started = Instant::now();
@@ -121,6 +126,13 @@ pub fn summarize(prompt: &str) -> Result<Summary> {
     let output = child.wait_with_output()?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() {
+        // `claude -p --output-format json` reports most failures (including
+        // "Not logged in") as JSON on stdout, with nothing on stderr.
+        if let Err(err) = parse_response(&stdout) {
+            if serde_json::from_str::<serde_json::Value>(stdout.trim()).is_ok() {
+                return Err(err);
+            }
+        }
         let stderr = String::from_utf8_lossy(&output.stderr);
         bail!("claude failed: {}", stderr.trim().lines().last().unwrap_or("unknown error"));
     }
@@ -137,7 +149,12 @@ pub fn parse_response(stdout: &str) -> Result<Summary> {
     let outer: serde_json::Value =
         serde_json::from_str(stdout.trim()).context("unexpected output from claude")?;
     if outer["is_error"] == true {
-        bail!("claude reported an error: {}", outer["result"].as_str().unwrap_or("unknown"));
+        let message = outer["result"].as_str().unwrap_or("unknown error");
+        let lower = message.to_ascii_lowercase();
+        if lower.contains("not logged in") || lower.contains("/login") || lower.contains("invalid api key") {
+            bail!("Not signed in to Claude Code. Run `claude` in a terminal, sign in with /login, then retry.");
+        }
+        bail!("claude reported an error: {message}");
     }
     let reply = outer["result"].as_str().context("claude returned no result")?;
     // Tolerate code fences or stray prose around the JSON object.
@@ -149,6 +166,14 @@ pub fn parse_response(stdout: &str) -> Result<Summary> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logged_out_is_explained() {
+        // Captured from `claude -p --output-format json` with no login.
+        let out = r#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login","terminal_reason":"api_error"}"#;
+        let err = parse_response(out).unwrap_err().to_string();
+        assert!(err.starts_with("Not signed in to Claude Code"), "{err}");
+    }
 
     #[test]
     fn parses_fenced_reply() {
@@ -165,8 +190,8 @@ mod tests {
 
     #[test]
     fn reports_errors() {
-        let out = r#"{"type":"result","is_error":true,"result":"Not logged in"}"#;
-        assert!(parse_response(out).unwrap_err().to_string().contains("Not logged in"));
+        let out = r#"{"type":"result","is_error":true,"result":"Overloaded"}"#;
+        assert!(parse_response(out).unwrap_err().to_string().contains("Overloaded"));
     }
 
     #[test]
