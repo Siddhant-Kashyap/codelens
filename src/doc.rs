@@ -63,6 +63,9 @@ pub struct Card {
     pub kind: CardKind,
     /// Pre-wrapped text lines.
     pub lines: Vec<String>,
+    /// Lines from here on are details (data flow, where it's used), drawn
+    /// quieter than the summary above them.
+    pub detail_from: usize,
 }
 
 /// Wrap width for card text, in characters.
@@ -75,6 +78,22 @@ impl Card {
             row,
             kind,
             lines: wrap(text, CARD_WRAP, CARD_MAX_LINES),
+            detail_from: usize::MAX,
+        }
+    }
+
+    /// A summary plus short detail lines, each wrapped on its own.
+    pub fn with_details(row: usize, kind: CardKind, text: &str, details: &[String]) -> Card {
+        let mut lines = wrap(text, CARD_WRAP, 3);
+        let detail_from = lines.len();
+        for d in details.iter().filter(|d| !d.trim().is_empty()) {
+            lines.extend(wrap(d, CARD_WRAP, 2));
+        }
+        Card {
+            row,
+            kind,
+            lines,
+            detail_from,
         }
     }
 }

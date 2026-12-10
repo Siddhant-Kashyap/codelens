@@ -41,6 +41,10 @@ pub struct Settings {
     pub files_exclude: Vec<String>,
     /// `diffEditor.renderSideBySide`: split (side-by-side) diff.
     pub split: bool,
+    /// `codelens.turns.auto`: detect agent turns from bursts of edits.
+    pub auto_turns: bool,
+    /// `codelens.ai.command`: the AI CLI used by Explain. Empty = auto.
+    pub ai_command: String,
     /// Why the file could not be read, if it couldn't.
     pub error: Option<String>,
 }
@@ -62,6 +66,8 @@ impl Default for Settings {
             default_full: false,
             files_exclude: Vec::new(),
             split: false,
+            auto_turns: true,
+            ai_command: String::new(),
             error: None,
         }
     }
@@ -166,6 +172,11 @@ pub fn from_value(v: &Value) -> Settings {
             .get("diffEditor.renderSideBySide")
             .and_then(Value::as_bool)
             .unwrap_or(d.split),
+        auto_turns: v
+            .get("codelens.turns.auto")
+            .and_then(Value::as_bool)
+            .unwrap_or(d.auto_turns),
+        ai_command: str_of("codelens.ai.command").unwrap_or_default(),
         error: None,
     }
 }
@@ -205,6 +216,15 @@ const TEMPLATE: &str = r#"// codelens settings: same format and names as VS Code
   "codelens.defaultView": "diff",
   // Diff layout: false = unified (one column), true = split (side by side)
   "diffEditor.renderSideBySide": false,
+
+  // The AI command-line tool Explain uses. Empty: the first one installed of
+  // claude, codex, gemini, cursor-agent, opencode, qwen. Or a name from that
+  // list, or any command that reads a prompt on stdin and prints the answer,
+  // e.g. "ollama run llama3.1" or "llm -m gpt-4o". Put {prompt} among the
+  // arguments to pass the prompt as an argument instead.
+  "codelens.ai.command": "",
+  // Without hooks, treat a burst of edits after a quiet spell as a turn
+  "codelens.turns.auto": true,
 
   // Hide files and folders from the file tree (glob patterns).
   "files.exclude": {

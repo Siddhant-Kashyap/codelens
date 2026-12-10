@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Works with any terminal AI. Explain uses Claude Code, Codex, Gemini CLI,
+  Cursor Agent, opencode, Qwen Code or any command (`codelens.ai.command`).
+- Turns without hooks: a burst of edits after a quiet spell is a turn
+  (`codelens.turns.auto`). `codelens turn start|end` for tools with hooks,
+  such as Codex's `notify`.
+- Explain cards show, briefly, the data flow of the file, what goes in and
+  out of each block, and where each block is used in the project.
+
 ## [0.2.0] - 2026-12-10
 
 ### Added

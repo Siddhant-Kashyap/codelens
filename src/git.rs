@@ -117,12 +117,34 @@ impl Repo {
     /// Commits the current working tree as a parentless snapshot and pins it
     /// under `refs/codelens/turn` so git keeps it.
     pub fn snapshot(&self, message: &str) -> Result<Oid> {
+        let commit = self.snapshot_as("refs/codelens/turn", message)?;
+        Ok(commit)
+    }
+
+    /// Commits the working tree (without touching the index) and points
+    /// `reference` at it, which keeps it from being garbage-collected.
+    pub fn snapshot_as(&self, reference: &str, message: &str) -> Result<Oid> {
         let tree = self.repo.find_tree(self.worktree_tree()?)?;
         let sig = Signature::now("codelens", "codelens@localhost")?;
         let commit = self.repo.commit(None, &sig, &sig, message, &tree, &[])?;
-        self.repo
-            .reference("refs/codelens/turn", commit, true, "codelens turn snapshot")?;
+        self.repo.reference(reference, commit, true, message)?;
         Ok(commit)
+    }
+
+    /// Points `reference` at an existing commit.
+    pub fn pin(&self, reference: &str, commit: Oid) -> Result<()> {
+        self.repo.reference(reference, commit, true, "codelens")?;
+        Ok(())
+    }
+
+    /// The commit a reference points at.
+    pub fn ref_target(&self, reference: &str) -> Option<Oid> {
+        self.repo.find_reference(reference).ok()?.target()
+    }
+
+    /// The tree a snapshot commit recorded.
+    pub fn commit_tree(&self, commit: Oid) -> Option<Oid> {
+        Some(self.repo.find_commit(commit).ok()?.tree_id())
     }
 
     fn changes_since_snapshot(&self, commit: Oid) -> Result<Vec<Change>> {

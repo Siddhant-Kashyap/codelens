@@ -315,10 +315,18 @@ impl Workspace {
         let turn = self.turn.as_ref()?;
         let running = turn.is_running();
         let ago = ago(turn.ended.unwrap_or(turn.started));
-        let status = if running {
-            "Agent working".to_string()
+        let auto = turn.source == "auto";
+        let status = match (running, auto) {
+            (true, false) => "Agent working".to_string(),
+            (true, true) => "Files changing".to_string(),
+            (false, false) => format!("Turn finished {ago}"),
+            (false, true) => format!("Edits settled {ago}"),
+        };
+        // Automatic turns have no prompt: say what they are.
+        let prompt = if turn.prompt.is_empty() {
+            "Latest round of edits, since the files were last quiet.".to_string()
         } else {
-            format!("Turn finished {ago}")
+            truncate(&turn.prompt, 140)
         };
         let segment = |id: &'static str, label: &'static str, since: Since, active: bool| {
             div()
@@ -380,7 +388,7 @@ impl Workspace {
                         .text_size(px(12.))
                         .text_color(Theme::text())
                         .line_height(px(17.))
-                        .child(truncate(&turn.prompt, 140)),
+                        .child(prompt),
                 )
                 .child(
                     div()
@@ -1697,8 +1705,14 @@ impl Workspace {
                         div()
                             .whitespace_nowrap()
                             .font_family(theme::ui_font())
-                            .text_size(px(12.5))
-                            .text_color(c_text_soft())
+                            .map(|d| {
+                                // Details (flow, in → out, used in) are quieter.
+                                if line >= card.detail_from {
+                                    d.text_size(px(11.5)).text_color(Theme::text_muted())
+                                } else {
+                                    d.text_size(px(12.5)).text_color(c_text_soft())
+                                }
+                            })
                             .child(card.lines[line].clone()),
                     ),
             )

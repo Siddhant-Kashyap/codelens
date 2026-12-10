@@ -3,6 +3,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod agent;
+mod ai;
 mod assets;
 mod chrome;
 mod doc;
@@ -21,6 +22,7 @@ mod summarize;
 mod syntax;
 mod theme;
 mod tree;
+mod usages;
 mod vscode_theme;
 mod workspace;
 
@@ -80,6 +82,18 @@ fn main() {
             }
             return;
         }
+        // For any AI tool with hooks: mark where its turns start and end.
+        Some("turn") => {
+            let rest: Vec<String> = args[1..]
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            if let Err(err) = agent::run_turn_command(&rest) {
+                eprintln!("codelens: {err:#}");
+                std::process::exit(1);
+            }
+            return;
+        }
         Some("install-theme") => {
             let Some(file) = args.get(1) else {
                 eprintln!("usage: codelens install-theme FILE.vsix");
@@ -119,6 +133,7 @@ fn main() {
         Some("--help" | "-h") => {
             println!(
                 "usage: codelens [FOLDER]\n       codelens install-hooks [FOLDER]\n       \
+                 codelens turn start [PROMPT] | codelens turn end\n       \
                  codelens install-theme FILE.vsix\n       codelens themes\n\n\
                  Without FOLDER, codelens shows recent projects and a folder picker.\n\
                  Settings: {}",

@@ -195,6 +195,51 @@ impl Workspace {
                     }),
                 ),
             ))
+            .child(section("AI"))
+            .child(row(
+                "AI tool for Explain",
+                "codelens.ai.command \u{b7} click to switch between installed tools",
+                {
+                    let installed = crate::ai::installed();
+                    let label = match s.ai_command.trim() {
+                        "" | "auto" => match installed.first() {
+                            Some(p) => format!("Auto \u{b7} {}", p.name),
+                            None => "Auto \u{b7} none installed".to_string(),
+                        },
+                        id => crate::ai::PRESETS
+                            .iter()
+                            .find(|p| p.id == id)
+                            .map_or_else(|| id.to_string(), |p| p.name.to_string()),
+                    };
+                    button("set-ai", &label)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            // Auto, then each installed tool, then Auto again.
+                            let ids: Vec<&str> =
+                                crate::ai::installed().iter().map(|p| p.id).collect();
+                            let current = settings::get().ai_command.clone();
+                            let next = match ids.iter().position(|id| *id == current.trim()) {
+                                Some(i) if i + 1 < ids.len() => ids[i + 1],
+                                Some(_) => "",
+                                None if current.trim().is_empty() => {
+                                    ids.first().copied().unwrap_or("")
+                                }
+                                None => "",
+                            };
+                            this.set("codelens.ai.command", next.into(), cx);
+                        }))
+                        .into_any_element()
+                },
+            ))
+            .child(row(
+                "Detect turns automatically",
+                "codelens.turns.auto \u{b7} for AI tools without hooks",
+                toggle("set-turns", s.auto_turns)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        let on = !settings::get().auto_turns;
+                        this.set("codelens.turns.auto", on.into(), cx);
+                    }))
+                    .into_any_element(),
+            ))
             .child(section("Files"))
             .child(row(
                 "Hidden from the file tree",
