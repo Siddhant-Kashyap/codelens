@@ -229,6 +229,15 @@ Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md)
 for building, testing and the headless screenshot tool, and please follow the
 [Code of Conduct](CODE_OF_CONDUCT.md).
 
+### Releasing
+
+Work lands on `dev`; `master` is what's released. Bump the version in
+`Cargo.toml` and `CHANGELOG.md` on `dev`, merge `dev` into `master` with a pull
+request, then run `scripts/release.sh X.Y.Z`. The script tags `master` only if
+it carries that version and CI passed on it; the release build refuses any tag
+that doesn't match `Cargo.toml`. Homebrew and Scoop pick up the new release
+within the hour.
+
 ## Roadmap
 
 1. ~~Viewer, git diff, diff/full toggle~~
