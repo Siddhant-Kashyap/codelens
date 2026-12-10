@@ -1,6 +1,6 @@
 [package]
 name = "codelens"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "Fast, read-first code viewer for reviewing what AI agents change"
 license = "MIT OR Apache-2.0"
@@ -51,6 +51,13 @@ opt-level = 2
 [features]
 # Developer tool: render the UI headlessly to PNG (`--snapshot`).
 snapshot = ["gpui/test-support", "gpui_platform/test-support", "dep:gpui_renderer_wgpu", "dep:image"]
+
+# macOS: set the Dock icon at runtime, so it shows even when codelens runs as
+# a plain binary (Homebrew, cargo install) rather than from codelens.app.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSData"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSImage", "NSResponder"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.60", features = ["Win32_System_Console"] }

@@ -110,6 +110,8 @@ fn main() {
             );
             std::process::exit(1);
         }
+        #[cfg(target_os = "macos")]
+        set_dock_icon();
         fonts::load(cx);
         workspace::bind_keys(cx);
         cx.on_action(|_: &workspace::Quit, cx| cx.quit());
@@ -167,4 +169,26 @@ fn main() {
         }
         cx.activate(true);
     });
+}
+
+/// Gives the Dock a codelens icon. A plain binary (Homebrew, `cargo install`)
+/// has no app bundle for macOS to take an icon from, so set it directly.
+#[cfg(target_os = "macos")]
+fn set_dock_icon() {
+    use objc2::{AllocAnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::NSData;
+
+    static ICON: &[u8] = include_bytes!("../packaging/macos/icon-512.png");
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let data = NSData::with_bytes(ICON);
+    let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
+        log::warn!("could not load the Dock icon");
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    // SAFETY: called on the main thread with a valid image.
+    unsafe { app.setApplicationIconImage(Some(&image)) };
 }
