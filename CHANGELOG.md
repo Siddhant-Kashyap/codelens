@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1]
+
+### Fixed
+- macOS: text was not drawn (the macOS text renderer was not compiled in).
+
 ## [0.1.0]
 
 First public release.
@@ -29,5 +34,6 @@ First public release.
 - Linux (Wayland and X11, with its own title bar on GNOME), macOS, Windows.
 - Start screen with recent projects; bundled fonts.
 
-[Unreleased]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Siddhant-Kashyap/codelens/releases/tag/v0.1.0

@@ -1,6 +1,6 @@
 [package]
 name = "codelens"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Fast, read-first code viewer for reviewing what AI agents change"
 license = "MIT OR Apache-2.0"
@@ -13,7 +13,9 @@ exclude = ["/.github", "/packaging/homebrew", "/packaging/scoop", "/packaging/au
 [dependencies]
 dirs = "6"
 gpui = "0.3.0"
-gpui_platform = { version = "0.3.0", features = ["wayland", "x11"] }
+# wayland/x11: Linux window backends. font-kit: the macOS text renderer
+# (without it macOS windows open but draw no text). Each is ignored elsewhere.
+gpui_platform = { version = "0.3.0", features = ["wayland", "x11", "font-kit"] }
 anyhow = "1"
 # No network: skip OpenSSL/libssh2 so every platform builds without system libs.
 git2 = { version = "0.21.0", default-features = false }
