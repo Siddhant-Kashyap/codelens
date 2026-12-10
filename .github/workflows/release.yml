@@ -24,7 +24,13 @@ jobs:
           sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libvulkan-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev
       - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with: { tool: "cargo-deb,cargo-generate-rpm" }
       - run: cargo build --release --locked
+      - name: .deb and .rpm
+        run: |
+          cargo deb --no-build --output codelens-${GITHUB_REF_NAME}-linux-${{ matrix.arch }}.deb
+          cargo generate-rpm --output codelens-${GITHUB_REF_NAME}-linux-${{ matrix.arch }}.rpm
       - name: Package
         run: |
           # Layout mirrors a prefix: `tar -xzf ... -C ~/.local` installs it.
@@ -36,7 +42,12 @@ jobs:
           cp README.md $name/
           tar -czf $name.tar.gz $name
       - uses: actions/upload-artifact@v4
-        with: { name: linux-${{ matrix.arch }}, path: "*.tar.gz" }
+        with:
+          name: linux-${{ matrix.arch }}
+          path: |
+            *.tar.gz
+            *.deb
+            *.rpm
 
   macos:
     name: macOS (universal)
@@ -63,8 +74,8 @@ jobs:
             rsvg-convert -w $((s*2)) -h $((s*2)) packaging/codelens.svg > codelens.iconset/icon_${s}x${s}@2x.png
           done
           iconutil -c icns codelens.iconset -o $app/Contents/Resources/codelens.icns
-          # Ad-hoc signature. Replace with a Developer ID + notarization for
-          # Gatekeeper-friendly downloads (see docs/LAUNCH.md).
+          # Ad-hoc signature (free). A Developer ID signature + notarization
+          # would let the downloaded app open without a Gatekeeper prompt.
           codesign --force --deep --sign - $app
           ditto -c -k --keepParent $app codelens-${GITHUB_REF_NAME}-macos-universal-app.zip
           # Bare binary for the Homebrew formula.

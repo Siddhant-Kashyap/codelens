@@ -1,25 +1,71 @@
+<div align="center">
+
 # codelens
 
-A fast, read-first code viewer for reviewing what AI agents change in your code.
-Native Rust, GPU-rendered (GPUI).
+**A fast, read-first code viewer for reviewing what AI agents change.**
 
-## Platforms
+Native Rust · GPU-rendered · Linux, macOS and Windows
 
-Linux (Wayland and X11), macOS 11+ (Apple Silicon and Intel), Windows 10/11.
-CI tests all three on every push; tagged releases ship builds for each
-(see [docs/LAUNCH.md](docs/LAUNCH.md) for distribution plans).
+[![CI](https://github.com/Siddhant-Kashyap/codelens/actions/workflows/ci.yml/badge.svg)](https://github.com/Siddhant-Kashyap/codelens/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Siddhant-Kashyap/codelens)](https://github.com/Siddhant-Kashyap/codelens/releases/latest)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
+
+<img src="docs/screenshot.png" alt="codelens showing an agent's turn: the prompt, the edit with the agent's explanation, and AI summaries" width="900">
+
+</div>
+
+When an agent writes your code, your job shifts from typing to **reading and
+reviewing**. Editors are built for typing. codelens is built for reading: it
+shows exactly what changed, why the agent changed it, and what the code does.
 
 ## Install
 
+**macOS and Linux** (Homebrew)
+
 ```sh
-./install.sh        # Linux, from source: ~/.local/bin/codelens + app-menu entry and icon
-cargo install --path .   # any platform, from source
-codelens            # start screen: recent projects + Open Folder…
-codelens ~/my/repo  # open a project directly
+brew install siddhant-kashyap/tap/codelens
 ```
 
-Building on Linux needs: `libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
-libvulkan-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev`.
+**Debian / Ubuntu** and **Fedora / openSUSE**: download the `.deb` or `.rpm`
+from the [latest release](https://github.com/Siddhant-Kashyap/codelens/releases/latest), then
+
+```sh
+sudo apt install ./codelens-*.deb     # Debian, Ubuntu
+sudo dnf install ./codelens-*.rpm     # Fedora
+```
+
+**Any Linux** (no root): extract the release tarball into `~/.local`, which
+also adds codelens to your app menu:
+
+```sh
+tar -xzf codelens-*-linux-x86_64.tar.gz --strip-components=1 -C ~/.local
+```
+
+**Windows** ([Scoop](https://scoop.sh))
+
+```powershell
+scoop bucket add codelens https://github.com/Siddhant-Kashyap/scoop-bucket
+scoop install codelens
+```
+
+or download the `.zip` from the [latest release](https://github.com/Siddhant-Kashyap/codelens/releases/latest).
+
+**macOS app**: the release also has `codelens-*-macos-universal-app.zip`. It is
+not notarized by Apple yet, so on first launch right-click the app → **Open**.
+
+**From source** (any platform, Rust required; see [CONTRIBUTING](CONTRIBUTING.md#building) for Linux packages):
+
+```sh
+cargo install --git https://github.com/Siddhant-Kashyap/codelens
+```
+
+## Use
+
+```sh
+codelens                         # start screen: recent projects + Open Folder…
+codelens ~/my/project            # open a project
+codelens install-hooks ~/my/project   # optional: record Claude Code turns (below)
+```
 
 ## What it does
 
@@ -97,14 +143,11 @@ On macOS, `Ctrl` shortcuts below are `Cmd`.
 | `src/paths.rs` | Per-platform config/cache folders, finding `claude` |
 | `src/snapshot.rs` | Dev tool: headless render to PNG |
 
-## Development
+## Contributing
 
-```sh
-cargo test
-# Render the UI headlessly to a PNG after scripted steps:
-cargo run --features snapshot -- --snapshot <repo> out.png \
-  codelens::NextFile 'keys:ctrl-f t o d o' 'append:src/a.rs=// live edit' wait:2
-```
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md)
+for building, testing and the headless screenshot tool, and please follow the
+[Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Roadmap
 
@@ -113,3 +156,20 @@ cargo run --features snapshot -- --snapshot <repo> out.png \
    Search Everywhere, find usages
 3. ~~Agent: per-turn snapshots, edit reasons via hooks, AI summary cards~~
 4. Claude Code IDE integration (MCP over local WebSocket)
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.
+
+The bundled fonts keep their own licenses: JetBrains Mono (Apache-2.0) and
+Inter (SIL Open Font License 1.1), in [`assets/fonts/`](assets/fonts/).
+
+Unless you explicitly state otherwise, any contribution intentionally
+submitted for inclusion in the work by you, as defined in the Apache-2.0
+license, shall be dual licensed as above, without any additional terms or
+conditions.

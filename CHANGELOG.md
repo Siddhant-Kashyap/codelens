@@ -1,0 +1,33 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0]
+
+First public release.
+
+### Review
+- Changes sidebar with per-file `+/−` counts; generated files (lockfiles,
+  minified files) listed last and collapsed.
+- Diff and Full views of the same file, switching with `D` while keeping your
+  place; word-level highlights inside modified lines.
+- Live refresh while files change on disk.
+- Syntax highlighting for TypeScript/TSX, JavaScript/JSX, Python, Rust, Go,
+  Java, CSS, HTML and JSON.
+- Find in file, mouse selection and copy, file explorer.
+
+### Agents
+- Claude Code hooks (`codelens install-hooks`): per-turn snapshots with a
+  "This turn" view, and the agent's explanation shown above each edit.
+- Explain: file and block summaries from the local `claude` CLI, cached.
+
+### Platforms
+- Linux (Wayland and X11, with its own title bar on GNOME), macOS, Windows.
+- Start screen with recent projects; bundled fonts.
+
+[Unreleased]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Siddhant-Kashyap/codelens/releases/tag/v0.1.0

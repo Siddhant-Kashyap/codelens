@@ -1,0 +1,26 @@
+# Maintainer: Siddhant Kashyap <https://github.com/Siddhant-Kashyap>
+# AUR package `codelens-bin`: installs the prebuilt release.
+# To publish: copy to an AUR repo clone, set pkgver and sha256sums from the
+# release's SHA256SUMS.txt, run `makepkg --printsrcinfo > .SRCINFO`, push.
+pkgname=codelens-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Fast, read-first code viewer for reviewing what AI agents change"
+arch=('x86_64' 'aarch64')
+url="https://github.com/Siddhant-Kashyap/codelens"
+license=('MIT' 'Apache-2.0')
+depends=('libxkbcommon' 'libxkbcommon-x11' 'wayland' 'vulkan-icd-loader' 'fontconfig' 'freetype2')
+optdepends=('claude-code: AI summaries and agent turn tracking')
+provides=('codelens')
+conflicts=('codelens')
+source_x86_64=("$url/releases/download/v$pkgver/codelens-v$pkgver-linux-x86_64.tar.gz")
+source_aarch64=("$url/releases/download/v$pkgver/codelens-v$pkgver-linux-aarch64.tar.gz")
+sha256sums_x86_64=('SKIP')
+sha256sums_aarch64=('SKIP')
+
+package() {
+  cd "codelens-v$pkgver-linux-$CARCH"
+  install -Dm755 bin/codelens "$pkgdir/usr/bin/codelens"
+  install -Dm644 share/applications/codelens.desktop "$pkgdir/usr/share/applications/codelens.desktop"
+  install -Dm644 share/icons/hicolor/scalable/apps/codelens.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/codelens.svg"
+}
