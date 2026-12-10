@@ -20,7 +20,14 @@ shows exactly what changed, why the agent changed it, and what the code does.
 
 ## Install
 
-**macOS and Linux** (Homebrew)
+**macOS** (Homebrew): installs **codelens.app** into Applications (Launchpad,
+Spotlight) plus the `codelens` command
+
+```sh
+brew install --cask siddhant-kashyap/tap/codelens
+```
+
+**macOS and Linux, command line only** (Homebrew)
 
 ```sh
 brew install siddhant-kashyap/tap/codelens
@@ -50,8 +57,9 @@ scoop install codelens
 
 or download the `.zip` from the [latest release](https://github.com/Siddhant-Kashyap/codelens/releases/latest).
 
-**macOS app**: the release also has `codelens-*-macos-universal-app.zip`. It is
-not notarized by Apple yet, so on first launch right-click the app → **Open**.
+**macOS app, manual download**: the release also has
+`codelens-*-macos-universal-app.zip`. It is not notarized by Apple yet, so on
+first launch right-click the app → **Open** (the Homebrew cask avoids this).
 
 **From source** (any platform, Rust required; see [CONTRIBUTING](CONTRIBUTING.md#building) for Linux packages):
 
