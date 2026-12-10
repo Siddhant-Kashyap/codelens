@@ -1,0 +1,104 @@
+name: Release
+
+# Push a tag like v0.2.0 to build every platform and publish a GitHub release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, arch: x86_64 }
+          - { runner: ubuntu-22.04-arm, arch: aarch64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libvulkan-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked
+      - name: Package
+        run: |
+          # Layout mirrors a prefix: `tar -xzf ... -C ~/.local` installs it.
+          name=codelens-${GITHUB_REF_NAME}-linux-${{ matrix.arch }}
+          mkdir -p $name/bin $name/share/applications $name/share/icons/hicolor/scalable/apps
+          cp target/release/codelens $name/bin/
+          cp packaging/codelens.desktop $name/share/applications/
+          cp packaging/codelens.svg $name/share/icons/hicolor/scalable/apps/
+          cp README.md $name/
+          tar -czf $name.tar.gz $name
+      - uses: actions/upload-artifact@v4
+        with: { name: linux-${{ matrix.arch }}, path: "*.tar.gz" }
+
+  macos:
+    name: macOS (universal)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+      - run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          lipo -create -output codelens \
+            target/aarch64-apple-darwin/release/codelens target/x86_64-apple-darwin/release/codelens
+      - name: Build codelens.app
+        run: |
+          brew install librsvg
+          version=${GITHUB_REF_NAME#v}
+          app=codelens.app
+          mkdir -p $app/Contents/MacOS $app/Contents/Resources codelens.iconset
+          cp codelens $app/Contents/MacOS/codelens
+          sed "s/__VERSION__/$version/g" packaging/macos/Info.plist > $app/Contents/Info.plist
+          for s in 16 32 128 256 512; do
+            rsvg-convert -w $s -h $s packaging/codelens.svg > codelens.iconset/icon_${s}x${s}.png
+            rsvg-convert -w $((s*2)) -h $((s*2)) packaging/codelens.svg > codelens.iconset/icon_${s}x${s}@2x.png
+          done
+          iconutil -c icns codelens.iconset -o $app/Contents/Resources/codelens.icns
+          # Ad-hoc signature. Replace with a Developer ID + notarization for
+          # Gatekeeper-friendly downloads (see docs/LAUNCH.md).
+          codesign --force --deep --sign - $app
+          ditto -c -k --keepParent $app codelens-${GITHUB_REF_NAME}-macos-universal-app.zip
+          # Bare binary for the Homebrew formula.
+          mkdir -p codelens-${GITHUB_REF_NAME}-macos-universal/bin
+          cp codelens codelens-${GITHUB_REF_NAME}-macos-universal/bin/
+          tar -czf codelens-${GITHUB_REF_NAME}-macos-universal.tar.gz codelens-${GITHUB_REF_NAME}-macos-universal
+      - uses: actions/upload-artifact@v4
+        with: { name: macos, path: "codelens-*" }
+
+  windows:
+    name: Windows x86_64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked
+      - shell: pwsh
+        run: |
+          $name = "codelens-$env:GITHUB_REF_NAME-windows-x86_64"
+          New-Item -ItemType Directory $name | Out-Null
+          Copy-Item target/release/codelens.exe, README.md $name
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: "*.zip" }
+
+  publish:
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - name: Checksums
+        run: cd dist && sha256sum codelens-* > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes --title "codelens $GITHUB_REF_NAME"

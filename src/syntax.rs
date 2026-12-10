@@ -149,7 +149,13 @@ fn configs() -> &'static Configs {
                 &ts_locals,
             ),
             tsx: build(ts::LANGUAGE_TSX.into(), "tsx", &tsx_hl, "", &ts_locals),
-            javascript: build(js::LANGUAGE.into(), "javascript", &js_hl, "", js::LOCALS_QUERY),
+            javascript: build(
+                js::LANGUAGE.into(),
+                "javascript",
+                &js_hl,
+                "",
+                js::LOCALS_QUERY,
+            ),
             python: build(
                 tree_sitter_python::LANGUAGE.into(),
                 "python",
@@ -296,19 +302,28 @@ mod tests {
         let samples = [
             (Lang::Rust, "fn main() { let x = 1; }"),
             (Lang::TypeScript, "const x: number = 1;\nfunction f() {}"),
-            (Lang::Tsx, "export const A = () => <div className=\"a\">hi</div>;"),
+            (
+                Lang::Tsx,
+                "export const A = () => <div className=\"a\">hi</div>;",
+            ),
             (Lang::JavaScript, "const a = () => <b>{1}</b>;"),
             (Lang::Python, "def f(x):\n    return x + 1"),
             (Lang::Go, "package main\nfunc main() {}"),
             (Lang::Java, "class A { void f() { int x = 1; } }"),
             (Lang::Css, ".a { color: red; }"),
-            (Lang::Html, "<div><script>let a = 1;</script><style>.a{}</style></div>"),
+            (
+                Lang::Html,
+                "<div><script>let a = 1;</script><style>.a{}</style></div>",
+            ),
             (Lang::Json, "{\"a\": [1, true, null]}"),
         ];
         for (lang, src) in samples {
             let spans = highlight(Some(lang), src);
             assert_eq!(spans.len(), src.lines().count(), "{lang:?}");
-            assert!(spans.iter().any(|l| !l.is_empty()), "{lang:?} produced no spans");
+            assert!(
+                spans.iter().any(|l| !l.is_empty()),
+                "{lang:?} produced no spans"
+            );
         }
     }
 

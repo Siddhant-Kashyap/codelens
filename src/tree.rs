@@ -109,7 +109,10 @@ mod tests {
         let names = |v: Vec<usize>| -> Vec<String> {
             v.into_iter().map(|i| tree.nodes[i].name.clone()).collect()
         };
-        assert_eq!(names(tree.visible(&HashSet::new())), ["src", "a.rs", "b.rs"]);
+        assert_eq!(
+            names(tree.visible(&HashSet::new())),
+            ["src", "a.rs", "b.rs"]
+        );
         let expanded: HashSet<_> = [PathBuf::from("src")].into();
         assert_eq!(
             names(tree.visible(&expanded)),

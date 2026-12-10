@@ -45,7 +45,10 @@ pub fn prompt(rel: &Path, language: &str, lines: &[Line]) -> String {
         body.push_str(&format!("{mark}{:>5} | {}\n", line.number, line.text));
     }
     if lines.len() > MAX_LINES {
-        body.push_str(&format!("… ({} more lines not shown)\n", lines.len() - MAX_LINES));
+        body.push_str(&format!(
+            "… ({} more lines not shown)\n",
+            lines.len() - MAX_LINES
+        ));
     }
     let any_changed = lines.iter().any(|l| l.changed);
     format!(
@@ -60,15 +63,16 @@ pub fn prompt(rel: &Path, language: &str, lines: &[Line]) -> String {
          handler, or other major block, in order (at most 30). Explain intent and behavior, \
          not syntax. Do not use tools.\n\n{body}",
         path = rel.display(),
-        changed_note = if any_changed { "" } else { " (no lines are marked)" },
+        changed_note = if any_changed {
+            ""
+        } else {
+            " (no lines are marked)"
+        },
     )
 }
 
 fn cache_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
-    Some(base.join("codelens").join("summaries"))
+    Some(crate::paths::cache_dir()?.join("summaries"))
 }
 
 fn cache_path(prompt: &str) -> Option<PathBuf> {
@@ -90,7 +94,10 @@ pub fn summarize(prompt: &str) -> Result<Summary> {
     // turn-tracking hooks) don't fire for this side request.
     let workdir = std::env::temp_dir().join("codelens-claude");
     std::fs::create_dir_all(&workdir)?;
-    let mut child = Command::new("claude")
+    let claude = crate::paths::find_program("claude").context(
+        "Claude Code is not installed (no `claude` found). Install it, sign in with `claude`, then retry.",
+    )?;
+    let mut child = Command::new(claude)
         .args([
             "-p",
             "--output-format",
@@ -104,12 +111,7 @@ pub fn summarize(prompt: &str) -> Result<Summary> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|err| match err.kind() {
-            std::io::ErrorKind::NotFound => anyhow::anyhow!(
-                "Claude Code is not installed. Install it, sign in with `claude`, then retry."
-            ),
-            _ => anyhow::anyhow!("could not run `claude`: {err}"),
-        })?;
+        .context("could not run `claude`")?;
     child.stdin.take().unwrap().write_all(prompt.as_bytes())?;
 
     let started = Instant::now();
@@ -128,13 +130,16 @@ pub fn summarize(prompt: &str) -> Result<Summary> {
     if !output.status.success() {
         // `claude -p --output-format json` reports most failures (including
         // "Not logged in") as JSON on stdout, with nothing on stderr.
-        if let Err(err) = parse_response(&stdout) {
-            if serde_json::from_str::<serde_json::Value>(stdout.trim()).is_ok() {
-                return Err(err);
-            }
+        if let Err(err) = parse_response(&stdout)
+            && serde_json::from_str::<serde_json::Value>(stdout.trim()).is_ok()
+        {
+            return Err(err);
         }
         let stderr = String::from_utf8_lossy(&output.stderr);
-        bail!("claude failed: {}", stderr.trim().lines().last().unwrap_or("unknown error"));
+        bail!(
+            "claude failed: {}",
+            stderr.trim().lines().last().unwrap_or("unknown error")
+        );
     }
     let summary = parse_response(&stdout)?;
     if let Some(path) = cache_path(prompt) {
@@ -151,12 +156,19 @@ pub fn parse_response(stdout: &str) -> Result<Summary> {
     if outer["is_error"] == true {
         let message = outer["result"].as_str().unwrap_or("unknown error");
         let lower = message.to_ascii_lowercase();
-        if lower.contains("not logged in") || lower.contains("/login") || lower.contains("invalid api key") {
-            bail!("Not signed in to Claude Code. Run `claude` in a terminal, sign in with /login, then retry.");
+        if lower.contains("not logged in")
+            || lower.contains("/login")
+            || lower.contains("invalid api key")
+        {
+            bail!(
+                "Not signed in to Claude Code. Run `claude` in a terminal, sign in with /login, then retry."
+            );
         }
         bail!("claude reported an error: {message}");
     }
-    let reply = outer["result"].as_str().context("claude returned no result")?;
+    let reply = outer["result"]
+        .as_str()
+        .context("claude returned no result")?;
     // Tolerate code fences or stray prose around the JSON object.
     let start = reply.find('{').context("no JSON in claude's reply")?;
     let end = reply.rfind('}').context("no JSON in claude's reply")?;
@@ -185,20 +197,39 @@ mod tests {
         .to_string();
         let s = parse_response(&out).unwrap();
         assert_eq!(s.overview, "Lists tasks.");
-        assert_eq!(s.sections, vec![Section { line: 3, summary: "Toggles a task.".into() }]);
+        assert_eq!(
+            s.sections,
+            vec![Section {
+                line: 3,
+                summary: "Toggles a task.".into()
+            }]
+        );
     }
 
     #[test]
     fn reports_errors() {
         let out = r#"{"type":"result","is_error":true,"result":"Overloaded"}"#;
-        assert!(parse_response(out).unwrap_err().to_string().contains("Overloaded"));
+        assert!(
+            parse_response(out)
+                .unwrap_err()
+                .to_string()
+                .contains("Overloaded")
+        );
     }
 
     #[test]
     fn prompt_marks_changed_lines() {
         let lines = [
-            Line { number: 1, text: "a", changed: false },
-            Line { number: 2, text: "b", changed: true },
+            Line {
+                number: 1,
+                text: "a",
+                changed: false,
+            },
+            Line {
+                number: 2,
+                text: "b",
+                changed: true,
+            },
         ];
         let p = prompt(Path::new("x.ts"), "TypeScript", &lines);
         assert!(p.contains("     1 | a\n+    2 | b\n"));

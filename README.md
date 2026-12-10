@@ -3,13 +3,23 @@
 A fast, read-first code viewer for reviewing what AI agents change in your code.
 Native Rust, GPU-rendered (GPUI).
 
+## Platforms
+
+Linux (Wayland and X11), macOS 11+ (Apple Silicon and Intel), Windows 10/11.
+CI tests all three on every push; tagged releases ship builds for each
+(see [docs/LAUNCH.md](docs/LAUNCH.md) for distribution plans).
+
 ## Install
 
 ```sh
-./install.sh        # builds, installs ~/.local/bin/codelens, app-menu entry and icon
+./install.sh        # Linux, from source: ~/.local/bin/codelens + app-menu entry and icon
+cargo install --path .   # any platform, from source
 codelens            # start screen: recent projects + Open Folder…
 codelens ~/my/repo  # open a project directly
 ```
+
+Building on Linux needs: `libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+libvulkan-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev`.
 
 ## What it does
 
@@ -26,7 +36,8 @@ codelens ~/my/repo  # open a project directly
   **AGENT** card above the code it wrote.
 - **Explain** (`E`): asks your local `claude` CLI (no API key) for a summary of the
   file and of each block, shown as **AI** cards in the code. Results are cached in
-  `~/.cache/codelens`, so reopening unchanged code is instant.
+  the platform cache folder (`~/.cache/codelens`, `~/Library/Caches/codelens`,
+  `%LOCALAPPDATA%\codelens`), so reopening unchanged code is instant.
 - Select with the mouse (double-click word, triple-click line), `Ctrl+C` to copy;
   `Ctrl+F` to find in file.
 - Syntax highlighting (tree-sitter): TypeScript/TSX, JavaScript/JSX, Python, Rust,
@@ -46,6 +57,8 @@ snapshots the working tree to `refs/codelens/turn` without touching your index o
 branches; state lives in `.git/codelens/`. The hook never fails the agent.
 
 ## Keys
+
+On macOS, `Ctrl` shortcuts below are `Cmd`.
 
 | Key | Action |
 |---|---|
@@ -81,6 +94,7 @@ branches; state lives in `.git/codelens/`. The hook never fails the agent.
 | `src/chrome.rs` | Title bar and resize edges |
 | `src/launcher.rs`, `src/recent.rs` | Start screen and recent projects |
 | `src/theme.rs`, `src/fonts.rs` | Colors, metrics, bundled fonts |
+| `src/paths.rs` | Per-platform config/cache folders, finding `claude` |
 | `src/snapshot.rs` | Dev tool: headless render to PNG |
 
 ## Development

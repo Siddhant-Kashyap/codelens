@@ -36,7 +36,11 @@ pub fn compose(
             .find(|(r, _)| r.start <= a && b <= r.end)
             .map(|(_, class)| theme::syntax_style(*class))
             .unwrap_or_default();
-        if let Some((_, bg)) = layers.iter().rev().find(|(r, _)| r.start <= a && b <= r.end) {
+        if let Some((_, bg)) = layers
+            .iter()
+            .rev()
+            .find(|(r, _)| r.start <= a && b <= r.end)
+        {
             style.background_color = Some(*bg);
         }
         if style == HighlightStyle::default() {
@@ -63,7 +67,10 @@ mod tests {
         assert_eq!(ranges, vec![0..4, 4..6, 6..8]);
         assert!(runs[0].1.background_color.is_none());
         assert_eq!(runs[1].1.background_color, Some(red));
-        assert!(runs[1].1.color.is_some(), "syntax color kept under the layer");
+        assert!(
+            runs[1].1.color.is_some(),
+            "syntax color kept under the layer"
+        );
         assert!(runs[2].1.color.is_none());
     }
 
@@ -71,7 +78,16 @@ mod tests {
     fn later_layer_wins_and_ranges_clamp() {
         let (a, b): (Hsla, Hsla) = (gpui::red(), gpui::blue());
         let runs = compose(5, &[], &[(0..5, a), (2..99, b)]);
-        assert_eq!(runs[0], (0..2, HighlightStyle { background_color: Some(a), ..Default::default() }));
+        assert_eq!(
+            runs[0],
+            (
+                0..2,
+                HighlightStyle {
+                    background_color: Some(a),
+                    ..Default::default()
+                }
+            )
+        );
         assert_eq!(runs[1].0, 2..5);
         assert_eq!(runs[1].1.background_color, Some(b));
     }

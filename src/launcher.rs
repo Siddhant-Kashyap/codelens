@@ -20,7 +20,10 @@ pub struct Launcher {
 
 impl Launcher {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Launcher { recent: crate::recent::list(), focus: cx.focus_handle() }
+        Launcher {
+            recent: crate::recent::list(),
+            focus: cx.focus_handle(),
+        }
     }
 
     pub fn focus_handle(&self) -> &FocusHandle {
@@ -32,9 +35,14 @@ impl Launcher {
 pub fn prompt_and_open<V: 'static>(window: &mut Window, cx: &mut Context<V>) {
     let rx = workspace::folder_prompt(cx);
     cx.spawn_in(window, async move |_, cx| {
-        let Ok(Ok(Some(paths))) = rx.await else { return };
-        let Some(path) = paths.into_iter().next() else { return };
-        cx.update(|window, cx| open_in_window(path, window, cx)).ok();
+        let Ok(Ok(Some(paths))) = rx.await else {
+            return;
+        };
+        let Some(path) = paths.into_iter().next() else {
+            return;
+        };
+        cx.update(|window, cx| open_in_window(path, window, cx))
+            .ok();
     })
     .detach();
 }
@@ -57,7 +65,10 @@ impl Render for Launcher {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.display().to_string());
-            let parent = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+            let parent = path
+                .parent()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
             let path = path.clone();
             div()
                 .id(("recent", ix))
@@ -71,7 +82,12 @@ impl Render for Launcher {
                 .gap_3()
                 .cursor_pointer()
                 .hover(|s| s.bg(Theme::hover()))
-                .child(div().text_color(Theme::text()).font_weight(FontWeight::MEDIUM).child(name))
+                .child(
+                    div()
+                        .text_color(Theme::text())
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(name),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -83,7 +99,9 @@ impl Render for Launcher {
                         .text_color(Theme::text_faint())
                         .child(parent),
                 )
-                .on_click(move |_: &ClickEvent, window, cx| open_in_window(path.clone(), window, cx))
+                .on_click(move |_: &ClickEvent, window, cx| {
+                    open_in_window(path.clone(), window, cx)
+                })
         });
 
         let body = div()
@@ -145,7 +163,12 @@ impl Render for Launcher {
                             .text_color(Theme::chrome())
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Open Folder…")
-                            .child(div().text_size(px(11.)).opacity(0.7).child("Ctrl+O"))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .opacity(0.7)
+                                    .child(workspace::cmd_label("O")),
+                            )
                             .on_click(cx.listener(|_, _: &ClickEvent, window, cx| {
                                 prompt_and_open(window, cx)
                             })),
@@ -180,6 +203,10 @@ impl Render for Launcher {
             .font_family(theme::UI_FONT)
             .text_size(theme::UI_SIZE)
             .text_color(Theme::text())
-            .child(chrome::frame(window, "codelens".into(), body.into_any_element()))
+            .child(chrome::frame(
+                window,
+                "codelens".into(),
+                body.into_any_element(),
+            ))
     }
 }

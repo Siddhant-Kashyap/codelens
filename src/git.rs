@@ -129,7 +129,9 @@ impl Repo {
         let old = self.repo.find_commit(commit)?.tree()?;
         let new = self.repo.find_tree(self.worktree_tree()?)?;
         let mut opts = DiffOptions::new();
-        let diff = self.repo.diff_tree_to_tree(Some(&old), Some(&new), Some(&mut opts))?;
+        let diff = self
+            .repo
+            .diff_tree_to_tree(Some(&old), Some(&new), Some(&mut opts))?;
         let mut out = Vec::new();
         for delta in diff.deltas() {
             let kind = match delta.status() {
@@ -139,9 +141,17 @@ impl Repo {
                 Delta::Modified | Delta::Typechange => ChangeKind::Modified,
                 _ => continue,
             };
-            let file = if kind == ChangeKind::Deleted { delta.old_file() } else { delta.new_file() };
+            let file = if kind == ChangeKind::Deleted {
+                delta.old_file()
+            } else {
+                delta.new_file()
+            };
             if let Some(p) = file.path() {
-                out.push(Change { path: p.to_path_buf(), kind, stats: None });
+                out.push(Change {
+                    path: p.to_path_buf(),
+                    kind,
+                    stats: None,
+                });
             }
         }
         sort_changes(&mut out);
@@ -181,7 +191,11 @@ impl Repo {
                 continue;
             };
             if let Ok(p) = entry.path() {
-                out.push(Change { path: PathBuf::from(p), kind, stats: None });
+                out.push(Change {
+                    path: PathBuf::from(p),
+                    kind,
+                    stats: None,
+                });
             }
         }
         sort_changes(&mut out);
@@ -206,7 +220,13 @@ mod tests {
 
     #[test]
     fn generated_files() {
-        for p in ["backend/package-lock.json", "Cargo.lock", "yarn.lock", "go.sum", "a.min.js"] {
+        for p in [
+            "backend/package-lock.json",
+            "Cargo.lock",
+            "yarn.lock",
+            "go.sum",
+            "a.min.js",
+        ] {
             assert!(is_generated(Path::new(p)), "{p}");
         }
         for p in ["package.json", "src/lock.rs", "locker.ts"] {
@@ -266,8 +286,16 @@ mod tests {
         // only edits made after it count as changes.
         let index_before = fs::read(dir.join(".git/index")).unwrap();
         let snap = repo.snapshot("turn").unwrap();
-        assert_eq!(fs::read(dir.join(".git/index")).unwrap(), index_before, "index untouched");
-        assert!(repo.changes_since(Baseline::Snapshot(snap)).unwrap().is_empty());
+        assert_eq!(
+            fs::read(dir.join(".git/index")).unwrap(),
+            index_before,
+            "index untouched"
+        );
+        assert!(
+            repo.changes_since(Baseline::Snapshot(snap))
+                .unwrap()
+                .is_empty()
+        );
         fs::write(dir.join("c.rs"), "fn c() { 2 }\n").unwrap();
         fs::write(dir.join("d.rs"), "fn d() {}\n").unwrap();
         let repo = Repo::discover(&dir).unwrap();
@@ -279,10 +307,14 @@ mod tests {
             .collect();
         assert_eq!(
             since,
-            vec![("c.rs".into(), ChangeKind::Modified), ("d.rs".into(), ChangeKind::Added)]
+            vec![
+                ("c.rs".into(), ChangeKind::Modified),
+                ("d.rs".into(), ChangeKind::Added)
+            ]
         );
         assert_eq!(
-            repo.content_at(Baseline::Snapshot(snap), Path::new("c.rs")).unwrap(),
+            repo.content_at(Baseline::Snapshot(snap), Path::new("c.rs"))
+                .unwrap(),
             "fn c() {}\n"
         );
         fs::remove_dir_all(&dir).unwrap();

@@ -2,12 +2,21 @@
 name = "codelens"
 version = "0.1.0"
 edition = "2024"
+description = "Fast, read-first code viewer for reviewing what AI agents change"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Siddhant-Kashyap/codelens"
+readme = "README.md"
+keywords = ["code-review", "diff", "git", "ai", "viewer"]
+categories = ["development-tools", "gui"]
+exclude = ["/.github", "/packaging/homebrew", "/packaging/scoop", "/packaging/aur"]
 
 [dependencies]
+dirs = "6"
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["wayland", "x11"] }
 anyhow = "1"
-git2 = "0.21.0"
+# No network: skip OpenSSL/libssh2 so every platform builds without system libs.
+git2 = { version = "0.21.0", default-features = false }
 imara-diff = "0.2.0"
 ignore = "0.4.35"
 tree-sitter = "0.27.2"
@@ -40,3 +49,26 @@ opt-level = 2
 [features]
 # Developer tool: render the UI headlessly to PNG (`--snapshot`).
 snapshot = ["gpui/test-support", "gpui_platform/test-support", "dep:gpui_renderer_wgpu", "dep:image"]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_System_Console"] }
+
+# `cargo deb` (Debian/Ubuntu package)
+[package.metadata.deb]
+maintainer = "Siddhant Kashyap <https://github.com/Siddhant-Kashyap>"
+section = "devel"
+extended-description = "A native, GPU-rendered viewer for reading and reviewing code changes, built for code written by AI agents."
+assets = [
+    ["target/release/codelens", "usr/bin/", "755"],
+    ["packaging/codelens.desktop", "usr/share/applications/", "644"],
+    ["packaging/codelens.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["README.md", "usr/share/doc/codelens/", "644"],
+]
+
+# `cargo generate-rpm` (Fedora/openSUSE package)
+[package.metadata.generate-rpm]
+assets = [
+    { source = "target/release/codelens", dest = "/usr/bin/codelens", mode = "755" },
+    { source = "packaging/codelens.desktop", dest = "/usr/share/applications/codelens.desktop", mode = "644" },
+    { source = "packaging/codelens.svg", dest = "/usr/share/icons/hicolor/scalable/apps/codelens.svg", mode = "644" },
+]

@@ -62,12 +62,19 @@ pub fn read_turn(git_dir: &Path) -> Option<Turn> {
 
 pub fn read_edits(git_dir: &Path) -> Vec<EditNote> {
     fs::read_to_string(state_dir(git_dir).join("edits.jsonl"))
-        .map(|text| text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect())
+        .map(|text| {
+            text.lines()
+                .filter_map(|l| serde_json::from_str(l).ok())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// Entry point for `codelens hook`. Always succeeds from the agent's view.
@@ -76,9 +83,13 @@ pub fn run_hook() {
     if std::io::stdin().read_to_string(&mut input).is_err() {
         return;
     }
-    let Ok(event) = serde_json::from_str::<Value>(&input) else { return };
+    let Ok(event) = serde_json::from_str::<Value>(&input) else {
+        return;
+    };
     let cwd = event["cwd"].as_str().map(PathBuf::from);
-    let Some(repo) = cwd.as_deref().and_then(|c| Repo::discover(c).ok()) else { return };
+    let Some(repo) = cwd.as_deref().and_then(|c| Repo::discover(c).ok()) else {
+        return;
+    };
     if let Err(err) = handle(&repo, &event) {
         let log = state_dir(repo.git_dir()).join("hook.log");
         if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(log) {
@@ -108,12 +119,17 @@ fn handle(repo: &Repo, event: &Value) -> Result<()> {
                 return Ok(());
             }
             let input = &event["tool_input"];
-            let Some(file) = input["file_path"].as_str().or(input["notebook_path"].as_str())
+            let Some(file) = input["file_path"]
+                .as_str()
+                .or(input["notebook_path"].as_str())
             else {
                 return Ok(());
             };
-            let file = Path::new(file);
-            let rel = file.strip_prefix(repo.root()).unwrap_or(file).to_path_buf();
+            // Compare normalized paths: on Windows Claude Code sends `C:\\...`
+            // while libgit2 reports `C:/...`.
+            let file = crate::paths::normalize(Path::new(file));
+            let root = crate::paths::normalize(repo.root());
+            let rel = file.strip_prefix(&root).unwrap_or(&file).to_path_buf();
             let anchor = match tool {
                 "Edit" => input["new_string"].as_str().unwrap_or(""),
                 "MultiEdit" => input["edits"][0]["new_string"].as_str().unwrap_or(""),
@@ -131,7 +147,10 @@ fn handle(repo: &Repo, event: &Value) -> Result<()> {
                 anchor: anchor.chars().take(400).collect(),
                 ts: now(),
             };
-            let mut f = OpenOptions::new().create(true).append(true).open(dir.join("edits.jsonl"))?;
+            let mut f = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("edits.jsonl"))?;
             writeln!(f, "{}", serde_json::to_string(&note)?)?;
         }
         "Stop" => {
@@ -163,14 +182,19 @@ pub fn last_assistant_text(transcript: &Path) -> Option<String> {
     file.read_to_end(&mut buf).ok()?;
     let text = String::from_utf8_lossy(&buf);
     for line in text.lines().rev() {
-        let Ok(entry) = serde_json::from_str::<Value>(line) else { continue };
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
         if entry["type"] != "assistant" {
             continue;
         }
-        let Some(blocks) = entry["message"]["content"].as_array() else { continue };
-        let found = blocks.iter().rev().find_map(|b| {
-            (b["type"] == "text").then(|| b["text"].as_str()).flatten()
-        });
+        let Some(blocks) = entry["message"]["content"].as_array() else {
+            continue;
+        };
+        let found = blocks
+            .iter()
+            .rev()
+            .find_map(|b| (b["type"] == "text").then(|| b["text"].as_str()).flatten());
         if let Some(t) = found.map(str::trim).filter(|t| !t.is_empty()) {
             let one_line = t.split_whitespace().collect::<Vec<_>>().join(" ");
             return Some(one_line.chars().take(600).collect());
@@ -189,7 +213,7 @@ pub fn install_hooks(project: &Path, exe: &Path) -> Result<PathBuf> {
             .with_context(|| format!("{} is not valid JSON", settings_path.display()))?,
         Err(_) => json!({}),
     };
-    let command = format!("\"{}\" hook", exe.display());
+    let command = format!("\"{}\" hook", crate::paths::for_shell(exe));
     let hooks = settings
         .as_object_mut()
         .context("settings must be a JSON object")?
@@ -215,14 +239,23 @@ pub fn install_hooks(project: &Path, exe: &Path) -> Result<PathBuf> {
         list.push(group);
     }
     fs::create_dir_all(settings_path.parent().unwrap())?;
-    fs::write(&settings_path, serde_json::to_string_pretty(&settings)? + "\n")?;
+    fs::write(
+        &settings_path,
+        serde_json::to_string_pretty(&settings)? + "\n",
+    )?;
 
     // Keep the personal settings file out of commits, without touching .gitignore.
     let exclude = repo.git_dir().join("info").join("exclude");
     let existing = fs::read_to_string(&exclude).unwrap_or_default();
-    if !existing.lines().any(|l| l.trim() == ".claude/settings.local.json") {
+    if !existing
+        .lines()
+        .any(|l| l.trim() == ".claude/settings.local.json")
+    {
         fs::create_dir_all(exclude.parent().unwrap())?;
-        let mut f = OpenOptions::new().create(true).append(true).open(&exclude)?;
+        let mut f = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&exclude)?;
         writeln!(f, ".claude/settings.local.json")?;
     }
     Ok(settings_path)
@@ -237,7 +270,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("codelens-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        assert!(Command::new("git").args(["init", "-q"]).current_dir(&dir).status().unwrap().success());
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&dir)
+                .status()
+                .unwrap()
+                .success()
+        );
         dir
     }
 
@@ -253,8 +293,18 @@ mod tests {
                 {"type":"tool_use","name":"Edit","input":{}}]}}),
             json!({"type":"user","message":{"content":[{"type":"tool_result"}]}}),
         ];
-        fs::write(&t, lines.iter().map(|l| l.to_string() + "\n").collect::<String>()).unwrap();
-        assert_eq!(last_assistant_text(&t).unwrap(), "Guard against a missing token.");
+        fs::write(
+            &t,
+            lines
+                .iter()
+                .map(|l| l.to_string() + "\n")
+                .collect::<String>(),
+        )
+        .unwrap();
+        assert_eq!(
+            last_assistant_text(&t).unwrap(),
+            "Guard against a missing token."
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -265,20 +315,29 @@ mod tests {
         let repo = Repo::discover(&dir).unwrap();
         let cwd = dir.to_str().unwrap();
 
-        handle(&repo, &json!({"hook_event_name":"UserPromptSubmit","cwd":cwd,"prompt":" add b "}))
-            .unwrap();
+        handle(
+            &repo,
+            &json!({"hook_event_name":"UserPromptSubmit","cwd":cwd,"prompt":" add b "}),
+        )
+        .unwrap();
         let turn = read_turn(repo.git_dir()).unwrap();
         assert_eq!(turn.prompt, "add b");
         assert!(turn.is_running());
 
         let file = dir.join("a.ts");
-        handle(&repo, &json!({
-            "hook_event_name":"PostToolUse","cwd":cwd,"tool_name":"Edit",
-            "tool_input":{"file_path":file,"old_string":"","new_string":"export const b = 2;"}
-        }))
+        handle(
+            &repo,
+            &json!({
+                "hook_event_name":"PostToolUse","cwd":cwd,"tool_name":"Edit",
+                "tool_input":{"file_path":file,"old_string":"","new_string":"export const b = 2;"}
+            }),
+        )
         .unwrap();
-        handle(&repo, &json!({"hook_event_name":"PostToolUse","cwd":cwd,"tool_name":"Bash",
-            "tool_input":{"command":"ls"}}))
+        handle(
+            &repo,
+            &json!({"hook_event_name":"PostToolUse","cwd":cwd,"tool_name":"Bash",
+            "tool_input":{"command":"ls"}}),
+        )
         .unwrap();
         let edits = read_edits(repo.git_dir());
         assert_eq!(edits.len(), 1);
@@ -289,8 +348,11 @@ mod tests {
         assert!(!read_turn(repo.git_dir()).unwrap().is_running());
 
         // A new turn starts a fresh edit log.
-        handle(&repo, &json!({"hook_event_name":"UserPromptSubmit","cwd":cwd,"prompt":"next"}))
-            .unwrap();
+        handle(
+            &repo,
+            &json!({"hook_event_name":"UserPromptSubmit","cwd":cwd,"prompt":"next"}),
+        )
+        .unwrap();
         assert!(read_edits(repo.git_dir()).is_empty());
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -307,13 +369,27 @@ mod tests {
         let exe = Path::new("/opt/codelens");
         install_hooks(&dir, exe).unwrap();
         install_hooks(&dir, exe).unwrap();
-        let v: Value =
-            serde_json::from_str(&fs::read_to_string(dir.join(".claude/settings.local.json")).unwrap())
-                .unwrap();
-        assert_eq!(v["permissions"]["allow"][0], "Bash(ls)", "existing settings kept");
-        assert_eq!(v["hooks"]["Stop"].as_array().unwrap().len(), 2, "own hook kept, ours once");
-        assert_eq!(v["hooks"]["PostToolUse"][0]["matcher"], "Edit|Write|MultiEdit|NotebookEdit");
-        assert_eq!(v["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"], "\"/opt/codelens\" hook");
+        let v: Value = serde_json::from_str(
+            &fs::read_to_string(dir.join(".claude/settings.local.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            v["permissions"]["allow"][0], "Bash(ls)",
+            "existing settings kept"
+        );
+        assert_eq!(
+            v["hooks"]["Stop"].as_array().unwrap().len(),
+            2,
+            "own hook kept, ours once"
+        );
+        assert_eq!(
+            v["hooks"]["PostToolUse"][0]["matcher"],
+            "Edit|Write|MultiEdit|NotebookEdit"
+        );
+        assert_eq!(
+            v["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"],
+            "\"/opt/codelens\" hook"
+        );
         let exclude = fs::read_to_string(dir.join(".git/info/exclude")).unwrap();
         assert_eq!(exclude.matches(".claude/settings.local.json").count(), 1);
         fs::remove_dir_all(&dir).unwrap();

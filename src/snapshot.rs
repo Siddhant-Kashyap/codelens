@@ -23,7 +23,8 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
     let repo = PathBuf::from(repo).canonicalize()?;
     let repo_root = repo.clone();
 
-    let text_system = Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Inter"));
+    let text_system =
+        Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Inter"));
     let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
         gpui_platform::current_headless_renderer()
     });
@@ -62,9 +63,13 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
                 settle(&mut cx);
             }
         } else if let Some(spec) = step.strip_prefix("append:") {
-            let (rel, text) = spec.split_once('=').ok_or_else(|| anyhow::anyhow!("append:<path>=<text>"))?;
+            let (rel, text) = spec
+                .split_once('=')
+                .ok_or_else(|| anyhow::anyhow!("append:<path>=<text>"))?;
             use std::io::Write as _;
-            let mut f = std::fs::OpenOptions::new().append(true).open(repo_root.join(rel))?;
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(repo_root.join(rel))?;
             writeln!(f, "{}", text.replace("\\n", "\n"))?;
             // Real time for the file watcher and its debounce.
             std::thread::sleep(std::time::Duration::from_millis(400));

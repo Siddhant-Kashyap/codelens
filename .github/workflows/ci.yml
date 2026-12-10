@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-14, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libvulkan-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Unit tests
+        run: cargo test --locked
+      - name: Smoke test the CLI (hooks install and record a turn)
+        shell: bash
+        run: |
+          cargo build --locked
+          exe=target/debug/codelens
+          d=$(mktemp -d)
+          # Native Windows tools need C:/... paths, not Git Bash's /tmp/...
+          if command -v cygpath >/dev/null; then d=$(cygpath -m "$d"); fi
+          git -C "$d" init -q
+          echo 'fn main() {}' > "$d/main.rs"
+          git -C "$d" add -A
+          git -C "$d" -c user.name=ci -c user.email=ci@example.invalid commit -qm init
+          "$exe" install-hooks "$d"
+          grep -q '" hook' "$d/.claude/settings.local.json"
+          printf '%s' '{"hook_event_name":"UserPromptSubmit","cwd":"'"$d"'","prompt":"smoke"}' | "$exe" hook
+          echo 'fn helper() {}' >> "$d/main.rs"
+          printf '%s' '{"hook_event_name":"PostToolUse","cwd":"'"$d"'","tool_name":"Edit","tool_input":{"file_path":"'"$d"'/main.rs","new_string":"fn helper() {}"}}' | "$exe" hook
+          cat "$d/.git/codelens/turn.json"
+          cat "$d/.git/codelens/edits.jsonl"
+          grep -q '"prompt": "smoke"' "$d/.git/codelens/turn.json"
+          # The edit must be recorded relative to the repo (path matching works on this OS).
+          grep -q '"file":"main.rs"' "$d/.git/codelens/edits.jsonl"

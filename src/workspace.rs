@@ -49,6 +49,27 @@ actions!(
     ]
 );
 
+/// The platform's command modifier: Cmd on macOS, Ctrl elsewhere.
+/// (`KeyBinding::new` needs `&'static str`, hence a macro.)
+macro_rules! cmd {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $key)
+        } else {
+            concat!("ctrl-", $key)
+        }
+    };
+}
+
+/// How the command modifier is written in hints, e.g. "Ctrl+O" / "⌘O".
+pub fn cmd_label(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("⌘{key}")
+    } else {
+        format!("Ctrl+{key}")
+    }
+}
+
 pub fn bind_keys(cx: &mut App) {
     // Single-key shortcuts must not fire while typing in the search box.
     const VIEW: Option<&str> = Some("Workspace && !searching");
@@ -63,8 +84,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-down", NextFile, None),
         KeyBinding::new("alt-up", PrevFile, None),
         KeyBinding::new("r", Refresh, VIEW),
-        KeyBinding::new("ctrl-1", ShowChanges, None),
-        KeyBinding::new("ctrl-2", ShowFiles, None),
+        KeyBinding::new(cmd!("1"), ShowChanges, None),
+        KeyBinding::new(cmd!("2"), ShowFiles, None),
         KeyBinding::new("up", ScrollUp, VIEW),
         KeyBinding::new("k", ScrollUp, VIEW),
         KeyBinding::new("down", ScrollDown, VIEW),
@@ -75,15 +96,15 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("space", PageDown, VIEW),
         KeyBinding::new("home", ScrollTop, VIEW),
         KeyBinding::new("end", ScrollBottom, VIEW),
-        KeyBinding::new("ctrl-q", Quit, None),
-        KeyBinding::new("ctrl-c", Copy, VIEW),
-        KeyBinding::new("ctrl-a", SelectAll, VIEW),
-        KeyBinding::new("ctrl-f", OpenSearch, None),
+        KeyBinding::new(cmd!("q"), Quit, None),
+        KeyBinding::new(cmd!("c"), Copy, VIEW),
+        KeyBinding::new(cmd!("a"), SelectAll, VIEW),
+        KeyBinding::new(cmd!("f"), OpenSearch, None),
         KeyBinding::new("/", OpenSearch, VIEW),
         KeyBinding::new("e", Explain, VIEW),
         KeyBinding::new("a", ToggleCards, VIEW),
         KeyBinding::new("t", ToggleSince, VIEW),
-        KeyBinding::new("ctrl-o", OpenFolder, None),
+        KeyBinding::new(cmd!("o"), OpenFolder, None),
     ]);
 }
 
@@ -287,7 +308,13 @@ impl Workspace {
                 .spawn(async move { scan(&root, is_repo, since) })
                 .await;
             this.update(cx, |this, cx| {
-                let Scan { changes, branch, tree, turn, edits } = result;
+                let Scan {
+                    changes,
+                    branch,
+                    tree,
+                    turn,
+                    edits,
+                } = result;
                 this.changes = changes;
                 this.branch = branch;
                 this.tree = Some(tree);
@@ -335,8 +362,10 @@ impl Workspace {
                 .background_executor()
                 .spawn(async move { read_doc(&root, &rel_bg, kind, baseline) })
                 .await;
-            this.update(cx, |this, cx| this.set_doc(rel, kind, loaded, keep_position, cx))
-                .ok();
+            this.update(cx, |this, cx| {
+                this.set_doc(rel, kind, loaded, keep_position, cx)
+            })
+            .ok();
         }));
     }
 
@@ -351,7 +380,11 @@ impl Workspace {
         if self.loading.as_ref() == Some(&rel) {
             self.loading = None;
         }
-        let Loaded { doc, prompt, summary } = loaded;
+        let Loaded {
+            doc,
+            prompt,
+            summary,
+        } = loaded;
         // Remember what the reader was looking at, by line number.
         let previous = self.open.as_ref().filter(|o| o.rel == rel && keep_position);
         let anchor_line = previous.and_then(|open| {
@@ -373,7 +406,9 @@ impl Workspace {
         let collapsed = previous.map_or(is_generated(&rel) && doc.is_changed(), |o| o.collapsed);
         // Keep a summary across reloads while it still applies.
         let summary = summary.or_else(|| {
-            previous.filter(|o| o.prompt == prompt).and_then(|o| o.summary.clone())
+            previous
+                .filter(|o| o.prompt == prompt)
+                .and_then(|o| o.summary.clone())
         });
 
         let revealed: Vec<bool> = doc
@@ -432,7 +467,12 @@ impl Workspace {
             }
             cards.push(Card::new(0, CardKind::Overview, &text));
             for section in &summary.sections {
-                if let Some(row) = open.doc.rows.iter().position(|r| r.new_no == Some(section.line)) {
+                if let Some(row) = open
+                    .doc
+                    .rows
+                    .iter()
+                    .position(|r| r.new_no == Some(section.line))
+                {
                     cards.push(Card::new(row, CardKind::Summary, &section.summary));
                 }
             }
@@ -492,7 +532,9 @@ impl Workspace {
                             let _ = tx.unbounded_send(());
                         })
                         .ok()?;
-                    watcher.watch(&root, notify::RecursiveMode::Recursive).ok()?;
+                    watcher
+                        .watch(&root, notify::RecursiveMode::Recursive)
+                        .ok()?;
                     Some(watcher)
                 })
                 .await;
@@ -501,7 +543,9 @@ impl Workspace {
             }
             while rx.next().await.is_some() {
                 // Debounce: agents write many files in quick succession.
-                cx.background_executor().timer(Duration::from_millis(150)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(150))
+                    .await;
                 while rx.try_recv().is_ok() {}
                 if this.update(cx, |this, cx| this.refresh(cx)).is_err() {
                     break;
@@ -591,7 +635,8 @@ impl Workspace {
         self.current_hunk = Some(h);
         let row = open.doc.hunk_starts[h];
         let ix = doc::item_for_row(&open.items, row);
-        self.scroll.scroll_to_item_strict(ix, ScrollStrategy::Center);
+        self.scroll
+            .scroll_to_item_strict(ix, ScrollStrategy::Center);
     }
 
     fn step_change(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -610,7 +655,11 @@ impl Workspace {
             Some(h) if count > 0 => self.go_to_hunk(Some(h)),
             // Past the last change: continue in the next changed file.
             _ => {
-                self.pending_jump = Some(if forward { Jump::FirstChange } else { Jump::LastChange });
+                self.pending_jump = Some(if forward {
+                    Jump::FirstChange
+                } else {
+                    Jump::LastChange
+                });
                 if !self.step_file(forward, cx) {
                     self.pending_jump = None;
                 }
@@ -643,7 +692,8 @@ impl Workspace {
         };
         let Some(i) = next else { return false };
         let path = self.changes[i].path.clone();
-        self.sidebar_scroll.scroll_to_item(i, ScrollStrategy::Nearest);
+        self.sidebar_scroll
+            .scroll_to_item(i, ScrollStrategy::Nearest);
         self.open_file(path, cx);
         true
     }
@@ -761,15 +811,36 @@ impl Workspace {
         self.selection = Some(match clicks {
             2 => {
                 let w = word_at(text, pos.col);
-                Selection { anchor: Pos { row: pos.row, col: w.start }, head: Pos { row: pos.row, col: w.end } }
+                Selection {
+                    anchor: Pos {
+                        row: pos.row,
+                        col: w.start,
+                    },
+                    head: Pos {
+                        row: pos.row,
+                        col: w.end,
+                    },
+                }
             }
             n if n >= 3 => Selection {
-                anchor: Pos { row: pos.row, col: 0 },
-                head: Pos { row: pos.row, col: text.len() },
+                anchor: Pos {
+                    row: pos.row,
+                    col: 0,
+                },
+                head: Pos {
+                    row: pos.row,
+                    col: text.len(),
+                },
             },
             _ => match self.selection {
-                Some(sel) if extend => Selection { anchor: sel.anchor, head: pos },
-                _ => Selection { anchor: pos, head: pos },
+                Some(sel) if extend => Selection {
+                    anchor: sel.anchor,
+                    head: pos,
+                },
+                _ => Selection {
+                    anchor: pos,
+                    head: pos,
+                },
             },
         });
         self.dragging = clicks == 1;
@@ -777,11 +848,11 @@ impl Workspace {
     }
 
     fn select_drag(&mut self, pos: Pos, cx: &mut Context<Self>) {
-        if let Some(sel) = &mut self.selection {
-            if sel.head != pos {
-                sel.head = pos;
-                cx.notify();
-            }
+        if let Some(sel) = &mut self.selection
+            && sel.head != pos
+        {
+            sel.head = pos;
+            cx.notify();
         }
     }
 
@@ -814,10 +885,15 @@ impl Workspace {
 
     fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = &self.open else { return };
-        let Some(last) = open.doc.rows.len().checked_sub(1) else { return };
+        let Some(last) = open.doc.rows.len().checked_sub(1) else {
+            return;
+        };
         self.selection = Some(Selection {
             anchor: Pos { row: 0, col: 0 },
-            head: Pos { row: last, col: open.doc.rows[last].text.len() },
+            head: Pos {
+                row: last,
+                col: open.doc.rows[last].text.len(),
+            },
         });
         cx.notify();
     }
@@ -831,7 +907,11 @@ impl Workspace {
                 .selected_text()
                 .filter(|t| !t.contains('\n') && t.len() <= 80)
                 .unwrap_or_default();
-            self.search = Some(Search { query, matches: Vec::new(), current: None });
+            self.search = Some(Search {
+                query,
+                matches: Vec::new(),
+                current: None,
+            });
             self.rerun_search();
             self.step_search(true);
         }
@@ -846,7 +926,9 @@ impl Workspace {
     }
 
     fn rerun_search(&mut self) {
-        let (Some(search), Some(open)) = (&mut self.search, &self.open) else { return };
+        let (Some(search), Some(open)) = (&mut self.search, &self.open) else {
+            return;
+        };
         search.matches.clear();
         search.current = None;
         let needle = search.query.to_ascii_lowercase();
@@ -872,7 +954,9 @@ impl Workspace {
     /// Moves to the next/previous match, starting from the viewport top.
     fn step_search(&mut self, forward: bool) {
         let top = self.top_row().unwrap_or(0);
-        let Some(search) = &mut self.search else { return };
+        let Some(search) = &mut self.search else {
+            return;
+        };
         let n = search.matches.len();
         if n == 0 {
             return;
@@ -880,8 +964,16 @@ impl Workspace {
         let next = match (search.current, forward) {
             (Some(c), true) => (c + 1) % n,
             (Some(c), false) => (c + n - 1) % n,
-            (None, true) => search.matches.iter().position(|(r, _)| *r >= top).unwrap_or(0),
-            (None, false) => search.matches.iter().rposition(|(r, _)| *r < top).unwrap_or(n - 1),
+            (None, true) => search
+                .matches
+                .iter()
+                .position(|(r, _)| *r >= top)
+                .unwrap_or(0),
+            (None, false) => search
+                .matches
+                .iter()
+                .rposition(|(r, _)| *r < top)
+                .unwrap_or(n - 1),
         };
         search.current = Some(next);
         let row = search.matches[next].0;
@@ -895,13 +987,16 @@ impl Workspace {
         self.relayout();
         if let Some(open) = &self.open {
             let ix = doc::item_for_row(&open.items, row);
-            self.scroll.scroll_to_item_strict(ix, ScrollStrategy::Center);
+            self.scroll
+                .scroll_to_item_strict(ix, ScrollStrategy::Center);
         }
     }
 
     fn search_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
-        let Some(search) = &mut self.search else { return };
+        let Some(search) = &mut self.search else {
+            return;
+        };
         let ctrl = ks.modifiers.control || ks.modifiers.platform;
         match ks.key.as_str() {
             "escape" => return self.close_search(window, cx),
@@ -987,21 +1082,33 @@ struct Scan {
 fn scan(root: &Path, is_repo: bool, since: Since) -> Scan {
     let tree = FileTree::scan(root);
     let Some(repo) = is_repo.then(|| Repo::discover(root).ok()).flatten() else {
-        return Scan { changes: Vec::new(), branch: None, tree, turn: None, edits: Vec::new() };
+        return Scan {
+            changes: Vec::new(),
+            branch: None,
+            tree,
+            turn: None,
+            edits: Vec::new(),
+        };
     };
     let turn = agent::read_turn(repo.git_dir());
     let edits = agent::read_edits(repo.git_dir());
     let baseline = match (since, &turn) {
-        (Since::Turn, Some(t)) => {
-            git2::Oid::from_str(&t.commit).map(Baseline::Snapshot).unwrap_or(Baseline::Head)
-        }
+        (Since::Turn, Some(t)) => git2::Oid::from_str(&t.commit)
+            .map(Baseline::Snapshot)
+            .unwrap_or(Baseline::Head),
         _ => Baseline::Head,
     };
     let mut changes = repo.changes_since(baseline).unwrap_or_default();
     for change in &mut changes {
         change.stats = file_stats(&repo, baseline, change);
     }
-    Scan { changes, branch: repo.branch(), tree, turn, edits }
+    Scan {
+        changes,
+        branch: repo.branch(),
+        tree,
+        turn,
+        edits,
+    }
 }
 
 fn file_stats(repo: &Repo, baseline: Baseline, change: &Change) -> Option<(usize, usize)> {
@@ -1060,7 +1167,11 @@ fn read_doc(root: &Path, rel: &Path, kind: Option<ChangeKind>, baseline: Baselin
     let language = doc.lang.map_or("plain text", |l| l.name());
     let prompt = summarize::prompt(rel, language, &lines);
     let summary = summarize::cached(&prompt);
-    Loaded { doc, prompt, summary }
+    Loaded {
+        doc,
+        prompt,
+        summary,
+    }
 }
 
 /// The row where an edit's inserted text starts.
@@ -1072,8 +1183,14 @@ fn anchor_row(doc: &Doc, anchor: &str) -> Option<usize> {
     let rows = &doc.rows;
     rows.iter()
         .position(|r| r.kind == RowKind::Added && r.text.trim() == first)
-        .or_else(|| rows.iter().position(|r| r.new_no.is_some() && r.text.trim() == first))
-        .or_else(|| rows.iter().position(|r| r.new_no.is_some() && r.text.contains(&first)))
+        .or_else(|| {
+            rows.iter()
+                .position(|r| r.new_no.is_some() && r.text.trim() == first)
+        })
+        .or_else(|| {
+            rows.iter()
+                .position(|r| r.new_no.is_some() && r.text.contains(&first))
+        })
 }
 
 /// Byte range of the word around `col`.
@@ -1112,7 +1229,9 @@ fn is_noise(path: &Path) -> bool {
 }
 
 /// Folder picker for "Open Folder…"; shared with the launcher.
-pub fn folder_prompt(cx: &App) -> futures::channel::oneshot::Receiver<anyhow::Result<Option<Vec<PathBuf>>>> {
+pub fn folder_prompt(
+    cx: &App,
+) -> futures::channel::oneshot::Receiver<anyhow::Result<Option<Vec<PathBuf>>>> {
     cx.prompt_for_paths(PathPromptOptions {
         files: false,
         directories: true,
@@ -1141,7 +1260,10 @@ mod tests {
         assert_eq!(word_at("let total = 1;", 6), 4..9);
         assert_eq!(word_at("a.b", 1), 0..1);
         assert_eq!(word_at("a . b", 2), 2..2);
-        let sel = Selection { anchor: Pos { row: 3, col: 4 }, head: Pos { row: 1, col: 2 } };
+        let sel = Selection {
+            anchor: Pos { row: 3, col: 4 },
+            head: Pos { row: 1, col: 2 },
+        };
         assert_eq!(sel.cols_in(1, 10), Some(2..10));
         assert_eq!(sel.cols_in(2, 10), Some(0..10));
         assert_eq!(sel.cols_in(3, 10), Some(0..4));

@@ -1,3 +1,7 @@
+// Windows: a GUI app, so no console window opens behind it. The CLI
+// subcommands reattach to the terminal they were started from.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod agent;
 mod chrome;
 mod doc;
@@ -5,6 +9,7 @@ mod fonts;
 mod git;
 mod highlight;
 mod launcher;
+mod paths;
 mod recent;
 #[cfg(feature = "snapshot")]
 mod snapshot;
@@ -25,6 +30,13 @@ use gpui_platform::application;
 use workspace::Workspace;
 
 fn main() {
+    #[cfg(windows)]
+    unsafe {
+        // No-op when launched from Explorer; gives `codelens --help` etc. output.
+        windows_sys::Win32::System::Console::AttachConsole(
+            windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS,
+        );
+    }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     #[cfg(feature = "snapshot")]
     {
@@ -46,7 +58,10 @@ fn main() {
             return;
         }
         Some("install-hooks") => {
-            let project = args.get(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+            let project = args
+                .get(1)
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("."));
             let exe = std::env::current_exe().expect("cannot locate codelens executable");
             match agent::install_hooks(&project, &exe) {
                 Ok(file) => println!(
@@ -58,6 +73,10 @@ fn main() {
                     std::process::exit(1);
                 }
             }
+            return;
+        }
+        Some("--version" | "-V") => {
+            println!("codelens {}", env!("CARGO_PKG_VERSION"));
             return;
         }
         Some("--help" | "-h") => {
@@ -93,6 +112,25 @@ fn main() {
         }
         fonts::load(cx);
         workspace::bind_keys(cx);
+        cx.on_action(|_: &workspace::Quit, cx| cx.quit());
+        // macOS shows an app menu; elsewhere this is a no-op.
+        cx.set_menus([gpui::Menu {
+            name: "codelens".into(),
+            items: vec![
+                gpui::MenuItem::action("Open Folder…", workspace::OpenFolder),
+                gpui::MenuItem::separator(),
+                gpui::MenuItem::action("Quit codelens", workspace::Quit),
+            ],
+            disabled: false,
+        }]);
+        // Closing the last window quits, on every platform (macOS would keep
+        // a windowless app running otherwise).
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
         let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

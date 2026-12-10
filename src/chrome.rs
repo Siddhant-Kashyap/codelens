@@ -104,13 +104,18 @@ fn titlebar(title: SharedString, maximized: bool) -> impl IntoElement {
                 .text_color(Theme::text_muted())
                 .child(title),
         )
+        .child(button("win-min", line(), false).on_click(|_, window, _| window.minimize_window()))
         .child(
-            button("win-min", line(), false)
-                .on_click(|_, window, _| window.minimize_window()),
-        )
-        .child(
-            button("win-max", if maximized { square().size(px(9.)) } else { square() }, false)
-                .on_click(|_, window, _| window.zoom_window()),
+            button(
+                "win-max",
+                if maximized {
+                    square().size(px(9.))
+                } else {
+                    square()
+                },
+                false,
+            )
+            .on_click(|_, window, _| window.zoom_window()),
         )
         .child(button("win-close", cross(), true).on_click(|_, window, _| window.remove_window()))
 }
@@ -127,14 +132,42 @@ fn resize_edges() -> Vec<AnyElement> {
     };
     let (e, c) = (px(EDGE), px(EDGE * 2.));
     vec![
-        zone(ResizeEdge::Top, CursorStyle::ResizeUpDown).top_0().left(c).right(c).h(e),
-        zone(ResizeEdge::Bottom, CursorStyle::ResizeUpDown).bottom_0().left(c).right(c).h(e),
-        zone(ResizeEdge::Left, CursorStyle::ResizeLeftRight).left_0().top(c).bottom(c).w(e),
-        zone(ResizeEdge::Right, CursorStyle::ResizeLeftRight).right_0().top(c).bottom(c).w(e),
-        zone(ResizeEdge::TopLeft, CursorStyle::ResizeUpLeftDownRight).top_0().left_0().size(c),
-        zone(ResizeEdge::TopRight, CursorStyle::ResizeUpRightDownLeft).top_0().right_0().size(c),
-        zone(ResizeEdge::BottomLeft, CursorStyle::ResizeUpRightDownLeft).bottom_0().left_0().size(c),
-        zone(ResizeEdge::BottomRight, CursorStyle::ResizeUpLeftDownRight).bottom_0().right_0().size(c),
+        zone(ResizeEdge::Top, CursorStyle::ResizeUpDown)
+            .top_0()
+            .left(c)
+            .right(c)
+            .h(e),
+        zone(ResizeEdge::Bottom, CursorStyle::ResizeUpDown)
+            .bottom_0()
+            .left(c)
+            .right(c)
+            .h(e),
+        zone(ResizeEdge::Left, CursorStyle::ResizeLeftRight)
+            .left_0()
+            .top(c)
+            .bottom(c)
+            .w(e),
+        zone(ResizeEdge::Right, CursorStyle::ResizeLeftRight)
+            .right_0()
+            .top(c)
+            .bottom(c)
+            .w(e),
+        zone(ResizeEdge::TopLeft, CursorStyle::ResizeUpLeftDownRight)
+            .top_0()
+            .left_0()
+            .size(c),
+        zone(ResizeEdge::TopRight, CursorStyle::ResizeUpRightDownLeft)
+            .top_0()
+            .right_0()
+            .size(c),
+        zone(ResizeEdge::BottomLeft, CursorStyle::ResizeUpRightDownLeft)
+            .bottom_0()
+            .left_0()
+            .size(c),
+        zone(ResizeEdge::BottomRight, CursorStyle::ResizeUpLeftDownRight)
+            .bottom_0()
+            .right_0()
+            .size(c),
     ]
     .into_iter()
     .map(IntoElement::into_any_element)

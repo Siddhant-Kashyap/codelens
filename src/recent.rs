@@ -5,10 +5,7 @@ use std::path::{Path, PathBuf};
 const MAX: usize = 12;
 
 fn file() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("codelens").join("recent.json"))
+    Some(crate::paths::config_dir()?.join("recent.json"))
 }
 
 pub fn list() -> Vec<PathBuf> {

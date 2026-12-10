@@ -71,7 +71,11 @@ const CARD_MAX_LINES: usize = 6;
 
 impl Card {
     pub fn new(row: usize, kind: CardKind, text: &str) -> Card {
-        Card { row, kind, lines: wrap(text, CARD_WRAP, CARD_MAX_LINES) }
+        Card {
+            row,
+            kind,
+            lines: wrap(text, CARD_WRAP, CARD_MAX_LINES),
+        }
     }
 }
 
@@ -96,10 +100,8 @@ pub fn wrap(text: &str, width: usize, max_lines: usize) -> Vec<String> {
     if !cut && !line.is_empty() {
         lines.push(line);
     }
-    if cut {
-        if let Some(last) = lines.last_mut() {
-            last.push_str(" …");
-        }
+    if cut && let Some(last) = lines.last_mut() {
+        last.push_str(" …");
     }
     if lines.is_empty() {
         lines.push(String::new());
@@ -119,7 +121,11 @@ pub enum Item {
     /// Collapsed run of unchanged rows.
     Fold(Range<usize>),
     /// One line of a card, shown above `row`.
-    Card { card: usize, line: usize, row: usize },
+    Card {
+        card: usize,
+        line: usize,
+        row: usize,
+    },
 }
 
 impl Item {
@@ -270,7 +276,12 @@ impl Doc {
             }
         }
         while n < new_lines.len() {
-            push_new(&mut rows, RowKind::Context, has_diff.then_some(o as u32 + 1), n);
+            push_new(
+                &mut rows,
+                RowKind::Context,
+                has_diff.then_some(o as u32 + 1),
+                n,
+            );
             o += 1;
             n += 1;
         }
@@ -299,12 +310,18 @@ impl Doc {
     /// Replaces the annotations. Rows with notes stay visible in diff view.
     pub fn set_cards(&mut self, mut cards: Vec<Card>) {
         cards.retain(|c| c.row < self.rows.len().max(1));
-        cards.sort_by_key(|c| (c.row, c.kind != CardKind::Overview, c.kind != CardKind::Note));
+        cards.sort_by_key(|c| {
+            (
+                c.row,
+                c.kind != CardKind::Overview,
+                c.kind != CardKind::Note,
+            )
+        });
         for card in &cards {
-            if card.kind == CardKind::Note {
-                if let Some(near) = self.near_change.get_mut(card.row) {
-                    *near = true;
-                }
+            if card.kind == CardKind::Note
+                && let Some(near) = self.near_change.get_mut(card.row)
+            {
+                *near = true;
             }
         }
         self.cards = cards;
@@ -325,9 +342,8 @@ impl Doc {
             if mode == Mode::Full && row.kind == RowKind::Removed && self.has_diff {
                 continue;
             }
-            let hidden = diff_view
-                && !self.near_change[i]
-                && !revealed.get(i).copied().unwrap_or(false);
+            let hidden =
+                diff_view && !self.near_change[i] && !revealed.get(i).copied().unwrap_or(false);
             // Cards for this row (and for rows skipped above, e.g. removed
             // rows in full view). Summaries of folded code stay hidden.
             let start = next_card;
@@ -335,9 +351,7 @@ impl Doc {
                 next_card += 1;
             }
             let shown: Vec<usize> = (start..next_card)
-                .filter(|&c| {
-                    show_cards && !(hidden && self.cards[c].kind == CardKind::Summary)
-                })
+                .filter(|&c| show_cards && !(hidden && self.cards[c].kind == CardKind::Summary))
                 .collect();
             if !shown.is_empty() {
                 if let Some(start) = fold_start.take() {
@@ -345,7 +359,11 @@ impl Doc {
                 }
                 for c in shown {
                     for line in 0..self.cards[c].lines.len() {
-                        items.push(Item::Card { card: c, line, row: i });
+                        items.push(Item::Card {
+                            card: c,
+                            line,
+                            row: i,
+                        });
                     }
                 }
             }
@@ -395,7 +413,10 @@ pub fn line_stats(old: &str, new: &str) -> (usize, usize) {
     let (old, new) = (normalize(old), normalize(new));
     let input = InternedInput::new(old.as_str(), new.as_str());
     let diff = Diff::compute(Algorithm::Histogram, &input);
-    (diff.count_additions() as usize, diff.count_removals() as usize)
+    (
+        diff.count_additions() as usize,
+        diff.count_removals() as usize,
+    )
 }
 
 /// Index of the item that shows `row`, or the closest one after it.
@@ -424,11 +445,11 @@ fn tokens(line: &str) -> Vec<(usize, &str)> {
     };
     for (i, c) in line.char_indices() {
         let k = class(c);
-        if let Some(p) = prev {
-            if p != k || k == 2 {
-                out.push((start, &line[start..i]));
-                start = i;
-            }
+        if let Some(p) = prev
+            && (p != k || k == 2)
+        {
+            out.push((start, &line[start..i]));
+            start = i;
         }
         prev = Some(k);
     }
@@ -440,7 +461,10 @@ fn tokens(line: &str) -> Vec<(usize, &str)> {
 
 /// Changed byte ranges in each of two similar lines. `None` when the lines
 /// are too different for word-level highlighting to help.
-pub fn word_diff(old: &str, new: &str) -> Option<(Vec<Range<usize>>, Vec<Range<usize>>)> {
+/// Changed byte ranges in the old and the new line.
+pub type WordChanges = (Vec<Range<usize>>, Vec<Range<usize>>);
+
+pub fn word_diff(old: &str, new: &str) -> Option<WordChanges> {
     let (a, b) = (tokens(old), tokens(new));
     let mut input: InternedInput<&str> = InternedInput::default();
     input.update_before(a.iter().map(|t| t.1));
@@ -592,13 +616,33 @@ mod tests {
         ]);
         let revealed = vec![false; doc.rows.len()];
         let diff = doc.layout(Mode::Diff, &revealed, true);
-        let note_ix = diff.iter().position(|i| matches!(i, Item::Card { .. })).unwrap();
-        assert_eq!(diff[note_ix], Item::Card { card: 1, line: 0, row: 10 });
+        let note_ix = diff
+            .iter()
+            .position(|i| matches!(i, Item::Card { .. }))
+            .unwrap();
+        assert_eq!(
+            diff[note_ix],
+            Item::Card {
+                card: 1,
+                line: 0,
+                row: 10
+            }
+        );
         assert_eq!(diff[note_ix + 1], Item::Row(10));
-        assert_eq!(diff.iter().filter(|i| matches!(i, Item::Card { .. })).count(), 1);
+        assert_eq!(
+            diff.iter()
+                .filter(|i| matches!(i, Item::Card { .. }))
+                .count(),
+            1
+        );
         // Full view shows the summary too; hiding cards removes both.
         let full = doc.layout(Mode::Full, &revealed, true);
-        assert_eq!(full.iter().filter(|i| matches!(i, Item::Card { .. })).count(), 2);
+        assert_eq!(
+            full.iter()
+                .filter(|i| matches!(i, Item::Card { .. }))
+                .count(),
+            2
+        );
         let none = doc.layout(Mode::Full, &revealed, false);
         assert!(none.iter().all(|i| !matches!(i, Item::Card { .. })));
     }

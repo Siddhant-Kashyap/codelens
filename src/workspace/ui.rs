@@ -58,7 +58,11 @@ impl Workspace {
                         .justify_center()
                         .text_size(px(18.))
                         .font_family(theme::CODE_FONT)
-                        .text_color(if active { Theme::text() } else { Theme::text_faint() })
+                        .text_color(if active {
+                            Theme::text()
+                        } else {
+                            Theme::text_faint()
+                        })
                         .when(active, |d| d.bg(Theme::accent_soft()))
                         .hover(|s| s.text_color(Theme::text()))
                         .child(glyph),
@@ -93,7 +97,11 @@ impl Workspace {
                             .text_size(px(9.5))
                             .font_weight(FontWeight::BOLD)
                             .text_color(Theme::chrome())
-                            .child(if n > 99 { "99+".to_string() } else { n.to_string() }),
+                            .child(if n > 99 {
+                                "99+".to_string()
+                            } else {
+                                n.to_string()
+                            }),
                     )
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -129,7 +137,12 @@ impl Workspace {
                     .text_color(Theme::chrome())
                     .child("cl"),
             )
-            .child(item("act-changes", "±", Tab::Changes, Some(self.changes.len())))
+            .child(item(
+                "act-changes",
+                "±",
+                Tab::Changes,
+                Some(self.changes.len()),
+            ))
             .child(item("act-files", "≡", Tab::Files, None))
             .into_any_element()
     }
@@ -196,11 +209,11 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(
-                    div()
-                        .text_color(Theme::text())
-                        .child(if self.is_repo { "Working tree clean" } else { "Not a git repository" }),
-                )
+                .child(div().text_color(Theme::text()).child(if self.is_repo {
+                    "Working tree clean"
+                } else {
+                    "Not a git repository"
+                }))
                 .child(
                     div()
                         .text_size(px(12.))
@@ -251,8 +264,18 @@ impl Workspace {
             .border_r_1()
             .border_color(Theme::border())
             .child(header)
-            .when(self.tab == Tab::Changes, |d| d.children(self.render_turn_banner(cx)))
-            .child(div().flex_1().min_h_0().flex().flex_col().pb_2().child(body))
+            .when(self.tab == Tab::Changes, |d| {
+                d.children(self.render_turn_banner(cx))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .pb_2()
+                    .child(body),
+            )
             .into_any_element()
     }
 
@@ -281,7 +304,8 @@ impl Workspace {
                 .font_weight(FontWeight::SEMIBOLD)
                 .when(active, |d| d.bg(Theme::raised()).text_color(Theme::text()))
                 .when(!active, |d| {
-                    d.text_color(Theme::text_muted()).hover(|s| s.text_color(Theme::text()))
+                    d.text_color(Theme::text_muted())
+                        .hover(|s| s.text_color(Theme::text()))
                 })
                 .child(label)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_since(since, cx)))
@@ -304,17 +328,20 @@ impl Workspace {
                         .flex_row()
                         .items_center()
                         .gap(px(7.))
-                        .child(
-                            div()
-                                .size(px(7.))
-                                .rounded_full()
-                                .bg(if running { Theme::added() } else { Theme::text_faint() }),
-                        )
+                        .child(div().size(px(7.)).rounded_full().bg(if running {
+                            Theme::added()
+                        } else {
+                            Theme::text_faint()
+                        }))
                         .child(
                             div()
                                 .text_size(px(11.))
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(if running { Theme::added() } else { Theme::text_muted() })
+                                .text_color(if running {
+                                    Theme::added()
+                                } else {
+                                    Theme::text_muted()
+                                })
                                 .child(status),
                         ),
                 )
@@ -368,7 +395,11 @@ impl Workspace {
             .child(
                 div()
                     .flex_none()
-                    .text_color(if selected { Theme::text() } else { c_text_soft() })
+                    .text_color(if selected {
+                        Theme::text()
+                    } else {
+                        c_text_soft()
+                    })
                     .when(change.kind == ChangeKind::Deleted, |d| {
                         d.line_through().text_color(Theme::text_muted())
                     })
@@ -385,23 +416,28 @@ impl Workspace {
                     .text_color(Theme::text_faint())
                     .child(dir),
             )
-            .when_some(change.stats.filter(|(a, d)| a + d > 0), |row, (adds, dels)| {
-                row.child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .flex_row()
-                        .gap(px(4.))
-                        .font_family(theme::CODE_FONT)
-                        .text_size(px(10.5))
-                        .when(adds > 0, |d| {
-                            d.child(div().text_color(Theme::added()).child(format!("+{adds}")))
-                        })
-                        .when(dels > 0, |d| {
-                            d.child(div().text_color(Theme::removed()).child(format!("−{dels}")))
-                        }),
-                )
-            })
+            .when_some(
+                change.stats.filter(|(a, d)| a + d > 0),
+                |row, (adds, dels)| {
+                    row.child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .flex_row()
+                            .gap(px(4.))
+                            .font_family(theme::CODE_FONT)
+                            .text_size(px(10.5))
+                            .when(adds > 0, |d| {
+                                d.child(div().text_color(Theme::added()).child(format!("+{adds}")))
+                            })
+                            .when(dels > 0, |d| {
+                                d.child(
+                                    div().text_color(Theme::removed()).child(format!("−{dels}")),
+                                )
+                            }),
+                    )
+                },
+            )
             .child(
                 div()
                     .flex_none()
@@ -531,7 +567,9 @@ impl Workspace {
                 .cursor_pointer()
                 .text_size(px(12.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .when(active, |d| d.bg(Theme::accent_gradient()).text_color(Theme::chrome()))
+                .when(active, |d| {
+                    d.bg(Theme::accent_gradient()).text_color(Theme::chrome())
+                })
                 .when(!active, |d| {
                     d.text_color(Theme::text_muted())
                         .hover(|s| s.text_color(Theme::text()))
@@ -556,8 +594,18 @@ impl Workspace {
                         .bg(Theme::chrome())
                         .border_1()
                         .border_color(Theme::border_strong())
-                        .child(segment("mode-diff", "Diff", Mode::Diff, self.mode == Mode::Diff))
-                        .child(segment("mode-full", "Full", Mode::Full, self.mode == Mode::Full)),
+                        .child(segment(
+                            "mode-diff",
+                            "Diff",
+                            Mode::Diff,
+                            self.mode == Mode::Diff,
+                        ))
+                        .child(segment(
+                            "mode-full",
+                            "Full",
+                            Mode::Full,
+                            self.mode == Mode::Full,
+                        )),
                 )
             })
             .into_any_element()
@@ -581,12 +629,20 @@ impl Workspace {
             crumbs = crumbs.child(
                 div()
                     .whitespace_nowrap()
-                    .text_color(if i == last { Theme::text() } else { Theme::text_muted() })
+                    .text_color(if i == last {
+                        Theme::text()
+                    } else {
+                        Theme::text_muted()
+                    })
                     .child(part),
             );
         }
 
-        let hunks = if open.collapsed { 0 } else { open.doc.hunk_starts.len() };
+        let hunks = if open.collapsed {
+            0
+        } else {
+            open.doc.hunk_starts.len()
+        };
         let explain = self.render_explain_button(cx);
         let nav = |id: &'static str, glyph: &'static str, forward: bool| {
             div()
@@ -600,9 +656,9 @@ impl Workspace {
                 .text_color(Theme::text_muted())
                 .hover(|s| s.bg(Theme::hover()).text_color(Theme::cyan()))
                 .child(glyph)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.step_change(forward, cx)
-                }))
+                .on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| this.step_change(forward, cx)),
+                )
         };
 
         div()
@@ -629,10 +685,16 @@ impl Workspace {
             )
             .when(open.doc.is_changed(), |d| {
                 d.when(open.doc.additions > 0, |d| {
-                    d.child(stat_pill(format!("+{}", open.doc.additions), Theme::added()))
+                    d.child(stat_pill(
+                        format!("+{}", open.doc.additions),
+                        Theme::added(),
+                    ))
                 })
                 .when(open.doc.deletions > 0, |d| {
-                    d.child(stat_pill(format!("−{}", open.doc.deletions), Theme::removed()))
+                    d.child(stat_pill(
+                        format!("−{}", open.doc.deletions),
+                        Theme::removed(),
+                    ))
                 })
             })
             .child(div().flex_1())
@@ -709,64 +771,79 @@ impl Workspace {
     /// Lockfiles and other generated files: a summary instead of 1000s of lines.
     fn render_collapsed(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let open = self.open.as_ref().unwrap();
-        div().size_full().flex().items_center().justify_center().child(
-            div()
-                .w(px(440.))
-                .p_5()
-                .rounded_xl()
-                .bg(Theme::raised())
-                .border_1()
-                .border_color(Theme::border_strong())
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(badge(&open.rel))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(file_name(&open.rel))),
-                )
-                .child(
-                    div()
-                        .text_color(Theme::text_muted())
-                        .line_height(px(19.))
-                        .child(
-                            "Generated file. It changes as a side effect of installs and \
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .w(px(440.))
+                    .p_5()
+                    .rounded_xl()
+                    .bg(Theme::raised())
+                    .border_1()
+                    .border_color(Theme::border_strong())
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(badge(&open.rel))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(file_name(&open.rel)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_color(Theme::text_muted())
+                            .line_height(px(19.))
+                            .child(
+                                "Generated file. It changes as a side effect of installs and \
                              builds, so it is collapsed to keep the review on real code.",
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(stat_pill(format!("+{}", open.doc.additions), Theme::added()))
-                        .child(stat_pill(format!("−{}", open.doc.deletions), Theme::removed()))
-                        .child(div().flex_1())
-                        .child(
-                            div()
-                                .id("expand-generated")
-                                .px_3()
-                                .h(px(28.))
-                                .rounded_md()
-                                .flex()
-                                .items_center()
-                                .cursor_pointer()
-                                .border_1()
-                                .border_color(Theme::accent_border())
-                                .text_color(Theme::cyan())
-                                .hover(|s| s.bg(Theme::accent_soft()))
-                                .child("Show diff")
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.expand_generated(cx)
-                                })),
-                        ),
-                ),
-        )
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(stat_pill(
+                                format!("+{}", open.doc.additions),
+                                Theme::added(),
+                            ))
+                            .child(stat_pill(
+                                format!("−{}", open.doc.deletions),
+                                Theme::removed(),
+                            ))
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .id("expand-generated")
+                                    .px_3()
+                                    .h(px(28.))
+                                    .rounded_md()
+                                    .flex()
+                                    .items_center()
+                                    .cursor_pointer()
+                                    .border_1()
+                                    .border_color(Theme::accent_border())
+                                    .text_color(Theme::cyan())
+                                    .hover(|s| s.bg(Theme::accent_soft()))
+                                    .child("Show diff")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.expand_generated(cx)
+                                    })),
+                            ),
+                    ),
+            )
     }
 
     fn render_explain_button(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -774,7 +851,9 @@ impl Workspace {
         let (label, color, busy) = match &self.explaining {
             Explaining::Running => ("Explaining…".to_string(), Theme::cyan(), true),
             Explaining::Failed(_) => ("Retry explain".to_string(), Theme::removed(), false),
-            Explaining::Idle if has_summary => ("Explained".to_string(), Theme::text_muted(), false),
+            Explaining::Idle if has_summary => {
+                ("Explained".to_string(), Theme::text_muted(), false)
+            }
             Explaining::Idle => ("Explain".to_string(), Theme::cyan(), false),
         };
         div()
@@ -787,7 +866,11 @@ impl Workspace {
             .gap_1()
             .cursor_pointer()
             .border_1()
-            .border_color(if busy { Theme::accent_border() } else { Theme::border_strong() })
+            .border_color(if busy {
+                Theme::accent_border()
+            } else {
+                Theme::border_strong()
+            })
             .when(busy, |d| d.bg(Theme::accent_soft()))
             .hover(|s| s.bg(Theme::accent_soft()))
             .text_size(px(11.5))
@@ -801,7 +884,9 @@ impl Workspace {
 
     /// Why Explain failed (e.g. not signed in to Claude Code), in full.
     fn render_explain_error(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let Explaining::Failed(err) = &self.explaining else { return None };
+        let Explaining::Failed(err) = &self.explaining else {
+            return None;
+        };
         Some(
             div()
                 .flex_none()
@@ -821,7 +906,13 @@ impl Workspace {
                         .text_color(Theme::removed())
                         .child("EXPLAIN FAILED"),
                 )
-                .child(div().flex_1().min_w_0().text_color(Theme::text()).child(err.clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(Theme::text())
+                        .child(err.clone()),
+                )
                 .child(
                     div()
                         .id("dismiss-explain-error")
@@ -888,7 +979,9 @@ impl Workspace {
                         .id("search-input")
                         .key_context("SearchInput")
                         .track_focus(&self.search_focus)
-                        .on_key_down(cx.listener(|this, e, window, cx| this.search_key(e, window, cx)))
+                        .on_key_down(
+                            cx.listener(|this, e, window, cx| this.search_key(e, window, cx)),
+                        )
                         .flex_1()
                         .h(px(26.))
                         .px_2()
@@ -920,17 +1013,21 @@ impl Workspace {
                         .text_color(Theme::text_muted())
                         .child(count),
                 )
-                .child(button("search-prev", "↑").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.step_search(false);
-                    cx.notify();
-                })))
-                .child(button("search-next", "↓").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.step_search(true);
-                    cx.notify();
-                })))
-                .child(button("search-close", "×").on_click(cx.listener(
-                    |this, _: &ClickEvent, window, cx| this.close_search(window, cx),
+                .child(button("search-prev", "↑").on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        this.step_search(false);
+                        cx.notify();
+                    },
                 )))
+                .child(button("search-next", "↓").on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        this.step_search(true);
+                        cx.notify();
+                    },
+                )))
+                .child(button("search-close", "×").on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.close_search(window, cx)),
+                ))
                 .into_any_element(),
         )
     }
@@ -940,13 +1037,17 @@ impl Workspace {
         let diff_view = self.mode == Mode::Diff && open.doc.has_diff;
         match &open.items[ix] {
             Item::Row(r) => self.render_row(*r, ix, diff_view, cx).into_any_element(),
-            Item::Card { card, line, .. } => {
-                self.render_card_line(*card, *line, ix, diff_view).into_any_element()
-            }
+            Item::Card { card, line, .. } => self
+                .render_card_line(*card, *line, ix, diff_view)
+                .into_any_element(),
             Item::Fold(range) => {
                 let range = range.clone();
                 let count = range.len();
-                let gutter = if diff_view { GUTTER_NUM_W * 2. } else { GUTTER_NUM_W };
+                let gutter = if diff_view {
+                    GUTTER_NUM_W * 2.
+                } else {
+                    GUTTER_NUM_W
+                };
                 div()
                     .id(("fold", ix))
                     .h(theme::LINE_HEIGHT)
@@ -1044,7 +1145,11 @@ impl Workspace {
                     .text_size(px(20.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(Theme::text())
-                    .child(if self.loading.is_some() { "Loading…" } else { "codelens" }),
+                    .child(if self.loading.is_some() {
+                        "Loading…"
+                    } else {
+                        "codelens"
+                    }),
             )
             .child(
                 div()
@@ -1084,7 +1189,10 @@ impl Workspace {
                         .rounded_sm()
                         .flex()
                         .items_center()
-                        .bg(gpui::Hsla { a: 0.18, ..gpui::white() })
+                        .bg(gpui::Hsla {
+                            a: 0.18,
+                            ..gpui::white()
+                        })
                         .font_weight(FontWeight::BOLD)
                         .text_size(px(10.))
                         .child(match self.mode {
@@ -1111,11 +1219,21 @@ impl Workspace {
 }
 
 impl Workspace {
-    fn render_row(&self, r: usize, ix: usize, diff_view: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_row(
+        &self,
+        r: usize,
+        ix: usize,
+        diff_view: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let open = self.open.as_ref().unwrap();
         let row = &open.doc.rows[r];
         let has_diff = open.doc.has_diff;
-        let modified_color = if row.modified { Theme::modified() } else { Theme::added() };
+        let modified_color = if row.modified {
+            Theme::modified()
+        } else {
+            Theme::added()
+        };
         let (bg, gutter_bg, bar, sign, num_color) = match row.kind {
             RowKind::Context => (None, Theme::gutter_bg(), None, " ", Theme::line_no()),
             RowKind::Added if diff_view => (
@@ -1125,7 +1243,13 @@ impl Workspace {
                 "+",
                 Theme::added(),
             ),
-            RowKind::Added => (None, Theme::gutter_bg(), Some(modified_color), " ", modified_color),
+            RowKind::Added => (
+                None,
+                Theme::gutter_bg(),
+                Some(modified_color),
+                " ",
+                modified_color,
+            ),
             RowKind::Removed => (
                 Some(Theme::removed_bg()),
                 Theme::removed_gutter(),
@@ -1157,27 +1281,35 @@ impl Workspace {
             for (i, (mr, range)) in search.matches.iter().enumerate() {
                 if *mr == r {
                     let current = search.current == Some(i);
-                    let color = if current { theme::ca(0xffb020b3) } else { theme::ca(0xffd47940) };
+                    let color = if current {
+                        theme::ca(0xffb020b3)
+                    } else {
+                        theme::ca(0xffd47940)
+                    };
                     layers.push((range.clone(), color));
                 }
             }
         }
-        let selected = self.selection.and_then(|sel| sel.cols_in(r, row.text.len()));
+        let selected = self
+            .selection
+            .and_then(|sel| sel.cols_in(r, row.text.len()));
         if let Some(cols) = &selected {
             layers.push((cols.clone(), theme::ca(0x3a8dde66)));
         }
         let highlights = highlight::compose(row.text.len(), &row.spans, &layers);
-        let text = StyledText::new(SharedString::from(row.text.clone())).with_highlights(highlights);
+        let text =
+            StyledText::new(SharedString::from(row.text.clone())).with_highlights(highlights);
         let layout = text.layout().clone();
         let layout_drag = layout.clone();
         let deletion_marker = has_diff && !diff_view && row.deleted_above;
         // A fully selected empty line still shows as selected.
-        let whole_line_selected =
-            selected.as_ref().is_some_and(|c| row.text.is_empty() && c.start == 0)
-                || self.selection.is_some_and(|sel| {
-                    let (a, b) = sel.ordered();
-                    a.row < r && r < b.row
-                });
+        let whole_line_selected = selected
+            .as_ref()
+            .is_some_and(|c| row.text.is_empty() && c.start == 0)
+            || self.selection.is_some_and(|sel| {
+                let (a, b) = sel.ordered();
+                a.row < r && r < b.row
+            });
 
         div()
             .id(("row", ix))
@@ -1270,7 +1402,13 @@ impl Workspace {
     }
 
     /// One line of an annotation card. Consecutive lines form one block.
-    fn render_card_line(&self, card: usize, line: usize, ix: usize, diff_view: bool) -> impl IntoElement {
+    fn render_card_line(
+        &self,
+        card: usize,
+        line: usize,
+        ix: usize,
+        diff_view: bool,
+    ) -> impl IntoElement {
         let open = self.open.as_ref().unwrap();
         let card = &open.doc.cards[card];
         let last = line + 1 == card.lines.len();
@@ -1279,14 +1417,24 @@ impl Workspace {
             CardKind::Summary => ("AI · BLOCK", theme::c(0xa78bfa)),
             CardKind::Note => ("◆ AGENT", theme::c(0xffb86b)),
         };
-        let gutter = if diff_view { GUTTER_NUM_W * 2. } else { GUTTER_NUM_W };
+        let gutter = if diff_view {
+            GUTTER_NUM_W * 2.
+        } else {
+            GUTTER_NUM_W
+        };
         div()
             .id(("card", ix))
             .h(theme::LINE_HEIGHT)
             .w_full()
             .flex()
             .flex_row()
-            .child(div().w(px(gutter + 3.)).h_full().flex_none().bg(Theme::gutter_bg()))
+            .child(
+                div()
+                    .w(px(gutter + 3.))
+                    .h_full()
+                    .flex_none()
+                    .bg(Theme::gutter_bg()),
+            )
             .child(
                 div()
                     .ml(px(14.))
@@ -1396,7 +1544,11 @@ impl Render for Workspace {
             .text_color(Theme::text())
             .font_family(theme::UI_FONT)
             .text_size(theme::UI_SIZE)
-            .child(chrome::frame(window, self.title().into(), body.into_any_element()))
+            .child(chrome::frame(
+                window,
+                self.title().into(),
+                body.into_any_element(),
+            ))
     }
 }
 
