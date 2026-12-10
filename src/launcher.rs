@@ -125,10 +125,10 @@ impl Render for Launcher {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .font_family(theme::CODE_FONT)
+                            .font_family(theme::code_font())
                             .font_weight(FontWeight::EXTRA_BOLD)
                             .text_size(px(30.))
-                            .text_color(Theme::chrome())
+                            .text_color(Theme::on_accent())
                             .child("cl"),
                     )
                     .child(
@@ -160,7 +160,7 @@ impl Render for Launcher {
                             .gap_2()
                             .cursor_pointer()
                             .bg(Theme::accent_gradient())
-                            .text_color(Theme::chrome())
+                            .text_color(Theme::on_accent())
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Open Folder…")
                             .child(
@@ -200,8 +200,8 @@ impl Render for Launcher {
             .track_focus(&self.focus)
             .on_action(cx.listener(|_, _: &OpenFolder, window, cx| prompt_and_open(window, cx)))
             .size_full()
-            .font_family(theme::UI_FONT)
-            .text_size(theme::UI_SIZE)
+            .font_family(theme::ui_font())
+            .text_size(theme::ui_size())
             .text_color(Theme::text())
             .child(chrome::frame(
                 window,

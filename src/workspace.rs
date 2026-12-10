@@ -1,7 +1,7 @@
 //! The main window's state and behavior: what is open, what changed, where
 //! the reader is, and what the agent is doing. Rendering lives in `ui.rs`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -19,6 +19,9 @@ use crate::summarize::{self, Summary};
 use crate::theme;
 use crate::tree::FileTree;
 
+mod markdown_view;
+mod settings_panel;
+mod theme_picker;
 mod ui;
 
 actions!(
@@ -46,6 +49,12 @@ actions!(
         ToggleCards,
         ToggleSince,
         OpenFolder,
+        OpenSettings,
+        TogglePreview,
+        CloseTab,
+        ToggleSplit,
+        SelectTheme,
+        InstallTheme,
     ]
 );
 
@@ -72,9 +81,11 @@ pub fn cmd_label(key: &str) -> String {
 
 pub fn bind_keys(cx: &mut App) {
     // Single-key shortcuts must not fire while typing in the search box.
-    const VIEW: Option<&str> = Some("Workspace && !searching");
+    const VIEW: Option<&str> = Some("Workspace && !searching && !picking");
     cx.bind_keys([
         KeyBinding::new("d", ToggleMode, VIEW),
+        KeyBinding::new("p", TogglePreview, VIEW),
+        KeyBinding::new("s", ToggleSplit, VIEW),
         KeyBinding::new("f7", NextChange, None),
         KeyBinding::new("shift-f7", PrevChange, None),
         KeyBinding::new("n", NextChange, VIEW),
@@ -105,6 +116,17 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("a", ToggleCards, VIEW),
         KeyBinding::new("t", ToggleSince, VIEW),
         KeyBinding::new(cmd!("o"), OpenFolder, None),
+        KeyBinding::new(cmd!("w"), CloseTab, None),
+        KeyBinding::new(cmd!(","), OpenSettings, None),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-k cmd-t"
+            } else {
+                "ctrl-k ctrl-t"
+            },
+            SelectTheme,
+            None,
+        ),
     ]);
 }
 
@@ -127,6 +149,8 @@ enum Since {
 enum Jump {
     FirstChange,
     LastChange,
+    /// Back to where a tab was left (a row index).
+    Row(usize),
 }
 
 /// A position in the document: row index and byte column.
@@ -183,6 +207,10 @@ struct OpenFile {
     /// Prompt for an AI summary of this exact content.
     prompt: String,
     summary: Option<Summary>,
+    /// Parsed Markdown for the preview, if this is a Markdown file.
+    markdown: Option<std::rc::Rc<markdown_view::Preview>>,
+    /// Who changed each line; loaded on the first click on a line.
+    blame: Option<std::sync::Arc<crate::git::FileBlame>>,
 }
 
 /// Result of loading a file on a background thread.
@@ -224,6 +252,22 @@ pub struct Workspace {
     watch_task: Option<Task<()>>,
     explain_task: Option<Task<()>>,
     _watcher: Option<notify::RecommendedWatcher>,
+    picker: Option<theme_picker::ThemePicker>,
+    settings_open: bool,
+    /// Open files, in tab order; `open` is the active one.
+    tabs: Vec<PathBuf>,
+    /// Where each tab was scrolled to (top row), restored when switching back.
+    tab_rows: HashMap<PathBuf, usize>,
+    /// The clicked line (row index), whose blame is shown after it.
+    blame_row: Option<usize>,
+    blame_task: Option<Task<()>>,
+    /// Show Markdown files rendered.
+    preview: bool,
+    md_scroll: gpui::ScrollHandle,
+    /// Settings this view was last built with, to spot changes that need a
+    /// rescan (tab size, files.exclude) rather than just a repaint.
+    settings_seen: std::sync::Arc<crate::settings::Settings>,
+    _settings_sub: gpui::Subscription,
 }
 
 impl Workspace {
@@ -247,7 +291,11 @@ impl Workspace {
             edits: Vec::new(),
             open: None,
             loading: None,
-            mode: Mode::Diff,
+            mode: if crate::settings::get().default_full {
+                Mode::Full
+            } else {
+                Mode::Diff
+            },
             show_cards: true,
             current_hunk: None,
             pending_jump: None,
@@ -265,6 +313,34 @@ impl Workspace {
             watch_task: None,
             explain_task: None,
             _watcher: None,
+            picker: None,
+            settings_open: false,
+            tabs: Vec::new(),
+            tab_rows: HashMap::new(),
+            blame_row: None,
+            blame_task: None,
+            preview: true,
+            md_scroll: gpui::ScrollHandle::new(),
+            settings_seen: crate::settings::get(),
+            _settings_sub: cx.observe_global::<crate::theme::SettingsVersion>(|this, cx| {
+                let now = crate::settings::get();
+                let rescan = now.tab_size != this.settings_seen.tab_size
+                    || now.files_exclude != this.settings_seen.files_exclude;
+                let split_changed = now.split != this.settings_seen.split;
+                this.settings_seen = now;
+                if split_changed {
+                    let anchor = this.top_row();
+                    this.relayout();
+                    if let (Some(open), Some(row)) = (&this.open, anchor) {
+                        let ix = doc::item_for_row(&open.items, row);
+                        this.scroll.scroll_to_item_strict(ix, ScrollStrategy::Top);
+                    }
+                }
+                if rescan {
+                    this.refresh(cx);
+                }
+                cx.notify();
+            }),
         };
         this.refresh(cx);
         this.start_watcher(cx);
@@ -342,12 +418,97 @@ impl Workspace {
     }
 
     fn open_file(&mut self, rel: PathBuf, cx: &mut Context<Self>) {
+        if self.open.as_ref().is_some_and(|o| o.rel == rel) && self.loading.is_none() {
+            return;
+        }
+        // Remember where the current tab was, and add a tab for this file.
+        if let (Some(open), Some(row)) = (&self.open, self.top_row()) {
+            self.tab_rows.insert(open.rel.clone(), row);
+        }
+        if !self.tabs.contains(&rel) {
+            let at = self
+                .open
+                .as_ref()
+                .and_then(|o| self.tabs.iter().position(|t| *t == o.rel))
+                .map_or(self.tabs.len(), |i| i + 1);
+            self.tabs.insert(at, rel.clone());
+        }
+        // Back where the tab was left, unless a jump was asked for (n / N).
+        if self.pending_jump.is_none()
+            && let Some(row) = self.tab_rows.get(&rel)
+        {
+            self.pending_jump = Some(Jump::Row(*row));
+        }
+        self.blame_row = None;
         self.current_hunk = None;
         self.selection = None;
         if self.pending_jump.is_none() && self.mode == Mode::Full {
             self.pending_jump = Some(Jump::FirstChange);
         }
         self.load(rel, false, cx);
+    }
+
+    /// Closes a tab; closing the active one shows its neighbor.
+    fn close_tab(&mut self, rel: &Path, cx: &mut Context<Self>) {
+        let Some(ix) = self.tabs.iter().position(|t| t == rel) else {
+            return;
+        };
+        self.tabs.remove(ix);
+        self.tab_rows.remove(rel);
+        let was_active = self.open.as_ref().is_some_and(|o| o.rel == rel)
+            || self.loading.as_deref() == Some(rel);
+        if was_active {
+            let next = self
+                .tabs
+                .get(ix)
+                .or(self.tabs.get(ix.wrapping_sub(1)))
+                .cloned();
+            self.open = None;
+            self.loading = None;
+            self.load_task = None;
+            self.search = None;
+            self.selection = None;
+            self.blame_row = None;
+            if let Some(next) = next {
+                self.open_file(next, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn close_active_tab(&mut self, _: &CloseTab, _: &mut Window, cx: &mut Context<Self>) {
+        let active = self
+            .loading
+            .clone()
+            .or_else(|| self.open.as_ref().map(|o| o.rel.clone()));
+        if let Some(rel) = active {
+            self.close_tab(&rel, cx);
+        }
+    }
+
+    /// Loads blame for the open file in the background.
+    fn request_blame(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = &self.open else { return };
+        if !self.is_repo || open.blame.is_some() {
+            return;
+        }
+        let (root, rel) = (self.root.clone(), open.rel.clone());
+        self.blame_task = Some(cx.spawn(async move |this, cx| {
+            let rel_bg = rel.clone();
+            let blame = cx
+                .background_executor()
+                .spawn(async move { Repo::discover(&root).ok().map(|r| r.blame(&rel_bg)) })
+                .await;
+            this.update(cx, |this, cx| {
+                if let (Some(open), Some(blame)) = (&mut this.open, blame)
+                    && open.rel == rel
+                {
+                    open.blame = Some(std::sync::Arc::new(blame));
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
     }
 
     fn load(&mut self, rel: PathBuf, keep_position: bool, cx: &mut Context<Self>) {
@@ -419,6 +580,8 @@ impl Workspace {
         if !keep_position {
             self.selection = None;
         }
+        let markdown = crate::markdown::is_markdown(&rel)
+            .then(|| std::rc::Rc::new(markdown_view::Preview::new(&doc)));
         self.open = Some(OpenFile {
             rel,
             kind,
@@ -428,9 +591,17 @@ impl Workspace {
             collapsed,
             prompt,
             summary,
+            markdown,
+            blame: None,
         });
         self.rebuild_cards();
         self.rerun_search();
+        if keep_position && self.blame_row.is_some() {
+            // The file changed on disk: blame it again.
+            self.request_blame(cx);
+        } else if !keep_position {
+            self.blame_row = None;
+        }
 
         if let Some(line) = anchor_line {
             let open = self.open.as_ref().unwrap();
@@ -449,6 +620,12 @@ impl Workspace {
                 Some(Jump::LastChange) => {
                     let n = self.open.as_ref().map_or(0, |o| o.doc.hunk_starts.len());
                     self.go_to_hunk(n.checked_sub(1));
+                }
+                Some(Jump::Row(row)) => {
+                    if let Some(open) = &self.open {
+                        let ix = doc::item_for_row(&open.items, row);
+                        self.scroll.scroll_to_item_strict(ix, ScrollStrategy::Top);
+                    }
                 }
                 None => {}
             }
@@ -490,13 +667,42 @@ impl Workspace {
             }
         }
         open.doc.set_cards(cards);
-        open.items = open.doc.layout(self.mode, &open.revealed, self.show_cards);
+        self.relayout();
     }
 
     fn relayout(&mut self) {
+        let split = self.split_view();
         if let Some(open) = &mut self.open {
             open.items = open.doc.layout(self.mode, &open.revealed, self.show_cards);
+            if split {
+                open.items = doc::split(std::mem::take(&mut open.items), &open.doc.rows);
+            }
         }
+    }
+
+    /// Diff shown side by side (old left, new right).
+    fn split_view(&self) -> bool {
+        crate::settings::get().split
+            && self.mode == Mode::Diff
+            && self.open.as_ref().is_some_and(|o| o.doc.has_diff)
+    }
+
+    fn toggle_split(&mut self, _: &ToggleSplit, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_split(!crate::settings::get().split, cx);
+    }
+
+    fn set_split(&mut self, on: bool, cx: &mut Context<Self>) {
+        // Choosing a diff layout shows the diff.
+        if self.showing_preview() {
+            self.preview = false;
+        }
+        if self.mode != Mode::Diff {
+            self.set_mode(Mode::Diff, cx);
+        }
+        if let Err(err) = crate::settings::write_value("diffEditor.renderSideBySide", &on.into()) {
+            crate::theme::set_notice(format!("Could not save settings: {err}"));
+        }
+        crate::theme::settings_changed(cx);
     }
 
     fn change_kind(&self, rel: &Path) -> Option<ChangeKind> {
@@ -568,12 +774,18 @@ impl Workspace {
             .iter()
             .find_map(|item| match item {
                 Item::Row(r) => Some(*r),
+                Item::Pair { left, right } => left.or(*right),
                 _ => None,
             })
             .or_else(|| doc::row_for_item(&open.items, top))
     }
 
     fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        // Choosing Diff or Full leaves the Markdown preview.
+        if self.showing_preview() {
+            self.preview = false;
+            cx.notify();
+        }
         if self.mode == mode {
             return;
         }
@@ -725,10 +937,10 @@ impl Workspace {
         let state = self.scroll.0.borrow();
         let handle = &state.base_handle;
         let viewport = f32::from(handle.bounds().size.height);
-        let content = open.items.len() as f32 * f32::from(theme::LINE_HEIGHT);
+        let content = open.items.len() as f32 * f32::from(theme::line_height());
         let min_y = -(content - viewport).max(0.);
         let mut offset = handle.offset();
-        let y = f32::from(offset.y) - lines * f32::from(theme::LINE_HEIGHT);
+        let y = f32::from(offset.y) - lines * f32::from(theme::line_height());
         offset.y = px(y.clamp(min_y, 0.));
         handle.set_offset(offset);
         drop(state);
@@ -737,7 +949,7 @@ impl Workspace {
 
     fn page_lines(&self) -> f32 {
         let height = f32::from(self.scroll.0.borrow().base_handle.bounds().size.height);
-        (height / f32::from(theme::LINE_HEIGHT) - 2.).max(1.)
+        (height / f32::from(theme::line_height()) - 2.).max(1.)
     }
 
     fn scroll_up(&mut self, _: &ScrollUp, _: &mut Window, cx: &mut Context<Self>) {
@@ -806,6 +1018,11 @@ impl Workspace {
     // ---- Selection & clipboard -------------------------------------------
 
     fn select_start(&mut self, pos: Pos, extend: bool, clicks: usize, cx: &mut Context<Self>) {
+        // A plain click on a line shows who last changed it.
+        if clicks == 1 && !extend {
+            self.blame_row = Some(pos.row);
+            self.request_blame(cx);
+        }
         let Some(open) = &self.open else { return };
         let text = open.doc.rows.get(pos.row).map_or("", |r| r.text.as_str());
         self.selection = Some(match clicks {
@@ -862,8 +1079,19 @@ impl Workspace {
         let sel = self.selection?;
         let (a, b) = sel.ordered();
         let mut lines = Vec::new();
-        for item in &open.items {
-            let Item::Row(r) = item else { continue };
+        // Shown rows in document order (split view shows each pair's sides).
+        let mut shown: Vec<usize> = open
+            .items
+            .iter()
+            .flat_map(|item| match item {
+                Item::Row(r) => vec![*r],
+                Item::Pair { left, right } => left.iter().chain(right).copied().collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        shown.sort_unstable();
+        shown.dedup();
+        for r in &shown {
             if *r < a.row || *r > b.row {
                 continue;
             }
@@ -901,6 +1129,8 @@ impl Workspace {
     // ---- Search ----------------------------------------------------------
 
     fn open_search(&mut self, _: &OpenSearch, window: &mut Window, cx: &mut Context<Self>) {
+        // Find works on the source, so leave the preview.
+        self.preview &= !self.showing_preview();
         if self.search.is_none() {
             // Seed with the selected word, like most editors.
             let query = self
@@ -1080,7 +1310,7 @@ struct Scan {
 }
 
 fn scan(root: &Path, is_repo: bool, since: Since) -> Scan {
-    let tree = FileTree::scan(root);
+    let tree = FileTree::scan(root, &crate::settings::get().files_exclude);
     let Some(repo) = is_repo.then(|| Repo::discover(root).ok()).flatten() else {
         return Scan {
             changes: Vec::new(),

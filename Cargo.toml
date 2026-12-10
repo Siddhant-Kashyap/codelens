@@ -1,6 +1,6 @@
 [package]
 name = "codelens"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 description = "Fast, read-first code viewer for reviewing what AI agents change"
 license = "MIT OR Apache-2.0"
@@ -40,13 +40,21 @@ log = "0.4.35"
 tree-sitter-json = "0.24"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+pulldown-cmark = { version = "0.13", default-features = false }
 
 [profile.release]
 lto = "thin"
 codegen-units = 1
 
+# Debug builds: line numbers for backtraces only, no debug info for
+# dependencies. Keeps target/ and the binary a fraction of the size.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 opt-level = 2
+debug = false
 
 [features]
 # Developer tool: render the UI headlessly to PNG (`--snapshot`).

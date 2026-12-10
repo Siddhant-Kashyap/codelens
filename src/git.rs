@@ -209,6 +209,118 @@ impl Repo {
     }
 }
 
+/// Who last changed a line, and in which commit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlameLine {
+    /// Short commit id; empty for uncommitted lines.
+    pub commit: String,
+    /// Author, then any `Co-authored-by:` names from the message.
+    pub authors: Vec<String>,
+    /// Commit time, seconds since the epoch.
+    pub time: i64,
+    /// First line of the commit message.
+    pub summary: String,
+}
+
+impl BlameLine {
+    pub fn uncommitted(&self) -> bool {
+        self.commit.is_empty()
+    }
+}
+
+/// Blame for both sides of a diff: the working copy (`new`, by new line
+/// number) and the last commit (`old`, by old line number).
+#[derive(Clone, Debug, Default)]
+pub struct FileBlame {
+    pub new: Vec<BlameLine>,
+    pub old: Vec<BlameLine>,
+}
+
+impl FileBlame {
+    /// `line` is 1-based.
+    pub fn line(&self, new_side: bool, line: u32) -> Option<&BlameLine> {
+        let lines = if new_side { &self.new } else { &self.old };
+        lines.get((line as usize).checked_sub(1)?)
+    }
+}
+
+impl Repo {
+    /// Blames `rel` at HEAD and in the working copy. Lines of a file that
+    /// isn't committed at all count as uncommitted.
+    pub fn blame(&self, rel: &Path) -> FileBlame {
+        let current = std::fs::read(self.root.join(rel)).unwrap_or_default();
+        let Ok(head) = self.repo.blame_file(rel, None) else {
+            let n = current.split(|&b| b == b'\n').count();
+            return FileBlame {
+                new: vec![uncommitted(); n],
+                old: Vec::new(),
+            };
+        };
+        let mut commits = std::collections::HashMap::new();
+        let mut collect = |blame: &git2::Blame, lines: usize| -> Vec<BlameLine> {
+            (1..=lines)
+                .map(|n| {
+                    let Some(hunk) = blame.get_line(n) else {
+                        return uncommitted();
+                    };
+                    let id = hunk.final_commit_id();
+                    if id.is_zero() {
+                        return uncommitted();
+                    }
+                    commits
+                        .entry(id)
+                        .or_insert_with(|| self.describe(id).unwrap_or_else(uncommitted))
+                        .clone()
+                })
+                .collect()
+        };
+        let head_lines = self
+            .content_at(Baseline::Head, rel)
+            .map_or(0, |t| t.lines().count());
+        let old = collect(&head, head_lines);
+        let new_lines = String::from_utf8_lossy(&current).lines().count();
+        let new = match head.blame_buffer(&current) {
+            Ok(work) => collect(&work, new_lines),
+            Err(_) => vec![uncommitted(); new_lines],
+        };
+        FileBlame { new, old }
+    }
+
+    fn describe(&self, id: Oid) -> Option<BlameLine> {
+        let commit = self.repo.find_commit(id).ok()?;
+        let mut authors = vec![commit.author().name().unwrap_or("unknown").to_string()];
+        let message = commit.message().unwrap_or("");
+        for line in message.lines() {
+            let line = line.trim();
+            let Some(rest) = line
+                .strip_prefix("Co-authored-by:")
+                .or_else(|| line.strip_prefix("Co-Authored-By:"))
+            else {
+                continue;
+            };
+            let name = rest.split('<').next().unwrap_or("").trim().to_string();
+            if !name.is_empty() && !authors.contains(&name) {
+                authors.push(name);
+            }
+        }
+        Some(BlameLine {
+            commit: id.to_string()[..7].to_string(),
+            authors,
+            time: commit.time().seconds(),
+            summary: commit.summary().unwrap_or(None).unwrap_or("").to_string(),
+        })
+    }
+}
+
+fn uncommitted() -> BlameLine {
+    BlameLine {
+        commit: String::new(),
+        authors: Vec::new(),
+        time: 0,
+        summary: String::new(),
+    }
+}
+
 /// Hand-written code first; generated files last.
 fn sort_changes(changes: &mut [Change]) {
     changes.sort_by(|a, b| (is_generated(&a.path), &a.path).cmp(&(is_generated(&b.path), &b.path)));
@@ -248,6 +360,42 @@ mod tests {
             .unwrap()
             .success();
         assert!(ok, "git {args:?} failed");
+    }
+
+    #[test]
+    fn blames_lines_with_co_authors() {
+        let dir = std::env::temp_dir().join(format!("codelens-blame-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q"]);
+        fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
+        git(&dir, &["add", "."]);
+        git(
+            &dir,
+            &["commit", "-qm", "First\n\nCo-authored-by: Ada <ada@x>"],
+        );
+        fs::write(dir.join("a.txt"), "one\nTWO\nthree\n").unwrap();
+
+        let repo = Repo::discover(&dir).unwrap();
+        let blame = repo.blame(Path::new("a.txt"));
+        let first = blame.line(true, 1).unwrap();
+        assert_eq!(first.summary, "First");
+        assert_eq!(first.authors, ["t", "Ada"]);
+        assert_eq!(first.commit.len(), 7);
+        assert!(blame.line(true, 2).unwrap().uncommitted());
+        assert!(blame.line(true, 3).unwrap().uncommitted());
+        // The old side is the committed file.
+        assert_eq!(blame.line(false, 2).unwrap().summary, "First");
+        assert!(blame.line(true, 4).is_none());
+
+        fs::write(dir.join("new.txt"), "x\n").unwrap();
+        assert!(
+            repo.blame(Path::new("new.txt"))
+                .line(true, 1)
+                .unwrap()
+                .uncommitted()
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

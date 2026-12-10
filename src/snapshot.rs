@@ -25,12 +25,16 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
 
     let text_system =
         Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Inter"));
-    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
-        gpui_platform::current_headless_renderer()
-    });
+    let mut cx =
+        HeadlessAppContext::with_platform(text_system, Arc::new(crate::assets::Assets), || {
+            gpui_platform::current_headless_renderer()
+        });
     cx.allow_parking();
     cx.update(|cx| {
         crate::fonts::load(cx);
+        // Settings (and so the theme) come from $XDG_CONFIG_HOME/codelens.
+        crate::settings::reload();
+        crate::theme::settings_changed(cx);
         workspace::bind_keys(cx);
     });
 

@@ -6,6 +6,30 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-10
+
+### Added
+- Split diff: old and new side by side, next to the unified view. Switch with
+  `S`, the Unified / Split control, or `diffEditor.renderSideBySide`.
+- Tabs: opening a file adds a tab instead of replacing the current one; each
+  tab remembers its scroll position. Close with ×, middle-click or `Ctrl+W`.
+- Line blame: click a line to see who last changed it, when, in which commit,
+  and any `Co-authored-by` names. Uncommitted lines say so.
+- Markdown preview: `.md` files open rendered (headings, lists, task lists,
+  tables, quotes, highlighted code blocks, local images, README-style HTML).
+  Changed blocks are marked in the margin. Links open in the browser, or in
+  codelens for files in the project. `P` or the Preview button toggles it.
+- Light theme, **codelens Daylight**, alongside the dark **codelens Midnight**.
+- VS Code color themes: themes installed in VS Code, Cursor, Windsurf or
+  VSCodium appear automatically; `codelens install-theme FILE.vsix` (or
+  **Install Theme from VSIX…**) adds more. `codelens themes` lists them.
+- Theme picker (`Ctrl+K Ctrl+T`) with live preview.
+- Settings screen (gear button, bottom left, or `Ctrl+,`) and a theme button
+  (palette icon).
+- `settings.json` in VS Code's format (`Ctrl+,`), applied on save: theme,
+  following the system light/dark mode, editor and UI fonts and sizes, line
+  height, tab size, line numbers, default view, and `files.exclude`.
+
 ## [0.1.2]
 
 ### Fixed
@@ -40,7 +64,8 @@ First public release.
 - Linux (Wayland and X11, with its own title bar on GNOME), macOS, Windows.
 - Start screen with recent projects; bundled fonts.
 
-[Unreleased]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Siddhant-Kashyap/codelens/releases/tag/v0.1.0

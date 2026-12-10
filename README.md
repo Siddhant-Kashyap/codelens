@@ -117,6 +117,10 @@ On macOS, `Ctrl` shortcuts below are `Cmd`.
 | Key | Action |
 |---|---|
 | `D` | Toggle Diff / Full |
+| `P` | Markdown: rendered preview / source |
+| `S` | Diff: unified / split (side by side) |
+| `Ctrl+W` | Close the current tab |
+| Click a line | Show who last changed it: author, co-authors, when, commit |
 | `N` / `F7` | Next change (continues into the next file) |
 | `Shift+N` / `Shift+F7` | Previous change |
 | `]` / `Alt+↓` | Next changed file |
@@ -130,7 +134,52 @@ On macOS, `Ctrl` shortcuts below are `Cmd`.
 | `R` | Refresh |
 | `Ctrl+1` / `Ctrl+2` | Changes / Files tab |
 | `Ctrl+O` | Open folder |
+| `Ctrl+K Ctrl+T` | Color theme (type to filter, `↑` `↓` to preview, `Enter` to keep) |
+| `Ctrl+,` | Settings (also the gear, bottom left) |
 | `Ctrl+Q` | Quit |
+
+## Themes and settings
+
+codelens has a dark theme (**codelens Midnight**) and a light one
+(**codelens Daylight**), and it uses **VS Code color themes**: any theme
+installed in VS Code, Cursor, Windsurf or VSCodium shows up in the theme
+picker (`Ctrl+K Ctrl+T`), including VS Code's own (Dark Modern, Light+,
+Monokai, Solarized, …). To add a theme without an editor, download its
+`.vsix` (for example from [Open VSX](https://open-vsx.org)) and run:
+
+```sh
+codelens install-theme Dracula.vsix
+codelens themes            # list every theme codelens can use
+```
+
+or use **Install Theme from VSIX…** in the app menu. codelens reads a
+theme's colors and token colors; it doesn't run extension code, so other
+kinds of VS Code extensions aren't supported.
+
+The **gear** at the bottom of the left bar (or `Ctrl+,`) opens Settings, and
+the **palette** next to it opens the theme picker. Settings are stored in
+`settings.json`, in the same format and with the same names as VS Code's, so
+you can copy settings across; edits to the file apply as soon as you save.
+
+| Setting | Default | |
+|---|---|---|
+| `workbench.colorTheme` | `"codelens Midnight"` | Theme name |
+| `window.autoDetectColorScheme` | `false` | Follow the system light/dark mode, using… |
+| `workbench.preferredDarkColorTheme` | `"codelens Midnight"` | …this theme when dark |
+| `workbench.preferredLightColorTheme` | `"codelens Daylight"` | …and this one when light |
+| `editor.fontFamily` | `"JetBrains Mono"` | First installed font in the list is used |
+| `editor.fontSize` | `13.5` | |
+| `editor.lineHeight` | `0` | `0` automatic, below `8` a multiple of the font size, else pixels |
+| `codelens.ui.fontFamily` | `"Inter"` | Font for the interface |
+| `codelens.ui.fontSize` | `13` | |
+| `editor.tabSize` | `4` | Columns per tab |
+| `editor.lineNumbers` | `"on"` | `"on"` or `"off"` |
+| `codelens.defaultView` | `"diff"` | `"diff"` or `"full"` |
+| `files.exclude` | `{}` | Glob patterns to hide from the file tree, e.g. `{ "**/dist": true }` |
+
+The file is at `~/.config/codelens/settings.json` on Linux,
+`~/Library/Application Support/codelens/settings.json` on macOS and
+`%APPDATA%\codelens\settings.json` on Windows.
 
 ## Layout
 
@@ -147,7 +196,10 @@ On macOS, `Ctrl` shortcuts below are `Cmd`.
 | `src/workspace/ui.rs` | Rendering |
 | `src/chrome.rs` | Title bar and resize edges |
 | `src/launcher.rs`, `src/recent.rs` | Start screen and recent projects |
-| `src/theme.rs`, `src/fonts.rs` | Colors, metrics, bundled fonts |
+| `src/theme.rs`, `src/fonts.rs` | Palettes (built-in themes), metrics, bundled fonts |
+| `src/vscode_theme.rs` | Finding and loading VS Code themes; `.vsix` install |
+| `src/settings.rs`, `src/jsonc.rs` | `settings.json` (VS Code format) |
+| `src/workspace/theme_picker.rs` | Color theme picker |
 | `src/paths.rs` | Per-platform config/cache folders, finding `claude` |
 | `src/snapshot.rs` | Dev tool: headless render to PNG |
 
