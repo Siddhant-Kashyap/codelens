@@ -575,7 +575,8 @@ impl Workspace {
                     .bg(Theme::accent_gradient()),
             );
 
-        let segment = |id: &'static str, label: &'static str, mode: Mode, active: bool| {
+        // `None` is the Markdown preview.
+        let segment = |id: &'static str, label: &'static str, mode: Option<Mode>, active: bool| {
             div()
                 .id(id)
                 .h_full()
@@ -595,12 +596,20 @@ impl Workspace {
                         .hover(|s| s.text_color(Theme::text()))
                 })
                 .child(label)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_mode(mode, cx)))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| match mode {
+                    Some(mode) => this.set_mode(mode, cx),
+                    None => {
+                        this.preview = true;
+                        cx.notify();
+                    }
+                }))
         };
+        let is_md = open.markdown.is_some();
+        let previewing = self.showing_preview();
 
         bar.child(tab)
             .child(div().flex_1())
-            .when(open.doc.has_diff, |d| {
+            .when(open.doc.has_diff || is_md, |d| {
                 d.child(
                     div()
                         .h(px(28.))
@@ -614,17 +623,22 @@ impl Workspace {
                         .bg(Theme::chrome())
                         .border_1()
                         .border_color(Theme::border_strong())
-                        .child(segment(
-                            "mode-diff",
-                            "Diff",
-                            Mode::Diff,
-                            self.mode == Mode::Diff,
-                        ))
+                        .when(is_md, |d| {
+                            d.child(segment("mode-preview", "Preview", None, previewing))
+                        })
+                        .when(open.doc.has_diff, |d| {
+                            d.child(segment(
+                                "mode-diff",
+                                "Diff",
+                                Some(Mode::Diff),
+                                !previewing && self.mode == Mode::Diff,
+                            ))
+                        })
                         .child(segment(
                             "mode-full",
-                            "Full",
-                            Mode::Full,
-                            self.mode == Mode::Full,
+                            if open.doc.has_diff { "Full" } else { "Source" },
+                            Some(Mode::Full),
+                            !previewing && (self.mode == Mode::Full || !open.doc.has_diff),
                         )),
                 )
             })
@@ -765,6 +779,9 @@ impl Workspace {
         if open.items.is_empty() {
             return message("This file was deleted. Press D to see what was removed.")
                 .into_any_element();
+        }
+        if self.showing_preview() {
+            return self.render_markdown(cx);
         }
         let list = uniform_list(
             "code",
@@ -1540,6 +1557,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::toggle_mode))
             .on_action(cx.listener(Self::select_theme))
             .on_action(cx.listener(Self::toggle_settings))
+            .on_action(cx.listener(Self::toggle_preview))
             .on_action(cx.listener(Self::next_change))
             .on_action(cx.listener(Self::prev_change))
             .on_action(cx.listener(Self::next_file))

@@ -19,6 +19,7 @@ use crate::summarize::{self, Summary};
 use crate::theme;
 use crate::tree::FileTree;
 
+mod markdown_view;
 mod settings_panel;
 mod theme_picker;
 mod ui;
@@ -49,6 +50,7 @@ actions!(
         ToggleSince,
         OpenFolder,
         OpenSettings,
+        TogglePreview,
         SelectTheme,
         InstallTheme,
     ]
@@ -80,6 +82,7 @@ pub fn bind_keys(cx: &mut App) {
     const VIEW: Option<&str> = Some("Workspace && !searching && !picking");
     cx.bind_keys([
         KeyBinding::new("d", ToggleMode, VIEW),
+        KeyBinding::new("p", TogglePreview, VIEW),
         KeyBinding::new("f7", NextChange, None),
         KeyBinding::new("shift-f7", PrevChange, None),
         KeyBinding::new("n", NextChange, VIEW),
@@ -198,6 +201,8 @@ struct OpenFile {
     /// Prompt for an AI summary of this exact content.
     prompt: String,
     summary: Option<Summary>,
+    /// Parsed Markdown for the preview, if this is a Markdown file.
+    markdown: Option<std::rc::Rc<markdown_view::Preview>>,
 }
 
 /// Result of loading a file on a background thread.
@@ -241,6 +246,9 @@ pub struct Workspace {
     _watcher: Option<notify::RecommendedWatcher>,
     picker: Option<theme_picker::ThemePicker>,
     settings_open: bool,
+    /// Show Markdown files rendered.
+    preview: bool,
+    md_scroll: gpui::ScrollHandle,
     /// Settings this view was last built with, to spot changes that need a
     /// rescan (tab size, files.exclude) rather than just a repaint.
     settings_seen: std::sync::Arc<crate::settings::Settings>,
@@ -292,6 +300,8 @@ impl Workspace {
             _watcher: None,
             picker: None,
             settings_open: false,
+            preview: true,
+            md_scroll: gpui::ScrollHandle::new(),
             settings_seen: crate::settings::get(),
             _settings_sub: cx.observe_global::<crate::theme::SettingsVersion>(|this, cx| {
                 let now = crate::settings::get();
@@ -457,6 +467,8 @@ impl Workspace {
         if !keep_position {
             self.selection = None;
         }
+        let markdown = crate::markdown::is_markdown(&rel)
+            .then(|| std::rc::Rc::new(markdown_view::Preview::new(&doc)));
         self.open = Some(OpenFile {
             rel,
             kind,
@@ -466,6 +478,7 @@ impl Workspace {
             collapsed,
             prompt,
             summary,
+            markdown,
         });
         self.rebuild_cards();
         self.rerun_search();
@@ -612,6 +625,11 @@ impl Workspace {
     }
 
     fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        // Choosing Diff or Full leaves the Markdown preview.
+        if self.showing_preview() {
+            self.preview = false;
+            cx.notify();
+        }
         if self.mode == mode {
             return;
         }
@@ -939,6 +957,8 @@ impl Workspace {
     // ---- Search ----------------------------------------------------------
 
     fn open_search(&mut self, _: &OpenSearch, window: &mut Window, cx: &mut Context<Self>) {
+        // Find works on the source, so leave the preview.
+        self.preview &= !self.showing_preview();
         if self.search.is_none() {
             // Seed with the selected word, like most editors.
             let query = self

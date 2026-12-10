@@ -117,6 +117,7 @@ On macOS, `Ctrl` shortcuts below are `Cmd`.
 | Key | Action |
 |---|---|
 | `D` | Toggle Diff / Full |
+| `P` | Markdown: rendered preview / source |
 | `N` / `F7` | Next change (continues into the next file) |
 | `Shift+N` / `Shift+F7` | Previous change |
 | `]` / `Alt+↓` | Next changed file |

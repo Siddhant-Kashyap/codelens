@@ -11,6 +11,7 @@ mod git;
 mod highlight;
 mod jsonc;
 mod launcher;
+mod markdown;
 mod paths;
 mod recent;
 mod settings;

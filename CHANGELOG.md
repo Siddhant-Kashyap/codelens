@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Markdown preview: `.md` files open rendered (headings, lists, task lists,
+  tables, quotes, highlighted code blocks, local images, README-style HTML).
+  Changed blocks are marked in the margin. Links open in the browser, or in
+  codelens for files in the project. `P` or the Preview button toggles it.
 - Light theme, **codelens Daylight**, alongside the dark **codelens Midnight**.
 - VS Code color themes: themes installed in VS Code, Cursor, Windsurf or
   VSCodium appear automatically; `codelens install-theme FILE.vsix` (or
