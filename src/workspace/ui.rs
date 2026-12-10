@@ -144,6 +144,25 @@ impl Workspace {
                 Some(self.changes.len()),
             ))
             .child(item("act-files", "≡", Tab::Files, None))
+            .child(div().flex_1())
+            .child(icon_button(
+                "act-theme",
+                "icons/palette.svg",
+                false,
+                cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.settings_open = false;
+                    this.select_theme(&super::SelectTheme, window, cx);
+                }),
+            ))
+            .child(icon_button(
+                "act-settings",
+                "icons/gear.svg",
+                self.settings_open,
+                cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.toggle_settings(&super::OpenSettings, window, cx);
+                }),
+            ))
+            .child(div().h(px(8.)))
             .into_any_element()
     }
 
@@ -1520,6 +1539,7 @@ impl Render for Workspace {
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::toggle_mode))
             .on_action(cx.listener(Self::select_theme))
+            .on_action(cx.listener(Self::toggle_settings))
             .on_action(cx.listener(Self::next_change))
             .on_action(cx.listener(Self::prev_change))
             .on_action(cx.listener(Self::next_file))
@@ -1556,6 +1576,7 @@ impl Render for Workspace {
                 self.title().into(),
                 body.into_any_element(),
             ))
+            .children(self.render_settings(cx))
             .children(self.render_picker(cx))
     }
 }
@@ -1585,6 +1606,39 @@ fn sidebar_row(id: (&'static str, usize), selected: bool) -> Stateful<Div> {
             )
         })
         .when(!selected, |d| d.hover(|s| s.bg(Theme::hover())))
+}
+
+/// An icon button at the bottom of the activity bar (theme, settings).
+fn icon_button(
+    id: &'static str,
+    icon: &'static str,
+    active: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .w_full()
+        .h(px(44.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .child(
+            div()
+                .size(px(36.))
+                .rounded_lg()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(active, |d| d.bg(Theme::accent_soft()))
+                .hover(|s| s.bg(Theme::hover()))
+                .child(gpui::svg().path(icon).size(px(19.)).text_color(if active {
+                    Theme::text()
+                } else {
+                    Theme::text_muted()
+                })),
+        )
+        .on_click(on_click)
 }
 
 fn badge(path: &Path) -> impl IntoElement {

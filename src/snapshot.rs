@@ -25,9 +25,10 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
 
     let text_system =
         Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Inter"));
-    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
-        gpui_platform::current_headless_renderer()
-    });
+    let mut cx =
+        HeadlessAppContext::with_platform(text_system, Arc::new(crate::assets::Assets), || {
+            gpui_platform::current_headless_renderer()
+        });
     cx.allow_parking();
     cx.update(|cx| {
         crate::fonts::load(cx);

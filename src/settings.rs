@@ -216,21 +216,63 @@ pub fn ensure_file() -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
+/// Opens `settings.json` in a code editor: VS Code, Cursor, VSCodium,
+/// Windsurf or Zed if installed, else the system's default app.
+pub fn open_in_editor() {
+    let path = match ensure_file() {
+        Ok(path) => path,
+        Err(err) => {
+            crate::theme::set_notice(format!("Could not create settings.json: {err}"));
+            return;
+        }
+    };
+    for program in ["code", "cursor", "codium", "windsurf", "zed"] {
+        if let Some(exe) = paths::find_program(program)
+            && std::process::Command::new(exe).arg(&path).spawn().is_ok()
+        {
+            return;
+        }
+    }
+    let opener = if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+            .arg("-t")
+            .arg(&path)
+            .spawn()
+    } else if cfg!(windows) {
+        std::process::Command::new("notepad").arg(&path).spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(&path).spawn()
+    };
+    if let Err(err) = opener {
+        crate::theme::set_notice(format!("Could not open {}: {err}", path.display()));
+    }
+}
+
 /// Sets a string setting in `settings.json`, keeping the user's comments and
 /// layout: replaces the existing value, or adds the key at the top.
 pub fn write_string(key: &str, value: &str) -> std::io::Result<()> {
+    write_value(key, &Value::from(value))
+}
+
+/// Sets a string, number or boolean setting; see [`write_string`].
+pub fn write_value(key: &str, value: &Value) -> std::io::Result<()> {
     let path = ensure_file()?;
     let text = std::fs::read_to_string(&path)?;
-    std::fs::write(&path, set_string(&text, key, value))?;
+    std::fs::write(&path, set_value(&text, key, value))?;
     reload();
     Ok(())
 }
 
+#[cfg(test)]
 fn set_string(text: &str, key: &str, value: &str) -> String {
+    set_value(text, key, &Value::from(value))
+}
+
+fn set_value(text: &str, key: &str, value: &Value) -> String {
     let quoted = serde_json::to_string(value).unwrap_or_default();
     let needle = format!("\"{key}\"");
     // The first occurrence outside a line comment that is followed by `:` and
-    // a string literal.
+    // a string, number or boolean.
     let mut from = 0;
     while let Some(i) = text[from..].find(&needle) {
         let start = from + i;
@@ -240,9 +282,7 @@ fn set_string(text: &str, key: &str, value: &str) -> String {
         let trimmed = after.trim_start();
         if !in_comment && let Some(rest) = trimmed.strip_prefix(':') {
             let rest_trim = rest.trim_start();
-            if rest_trim.starts_with('"')
-                && let Some(len) = string_literal_len(rest_trim)
-            {
+            if let Some(len) = scalar_len(rest_trim) {
                 let value_start = text.len() - rest_trim.len();
                 let mut out = String::with_capacity(text.len() + quoted.len());
                 out.push_str(&text[..value_start]);
@@ -266,6 +306,17 @@ fn set_string(text: &str, key: &str, value: &str) -> String {
         }
         None => format!("{{\n  {needle}: {quoted}\n}}\n"),
     }
+}
+
+/// Byte length of the JSON string, number, boolean or null at the start of `s`.
+fn scalar_len(s: &str) -> Option<usize> {
+    if s.starts_with('"') {
+        return string_literal_len(s);
+    }
+    let len = s
+        .find(|c: char| c == ',' || c == '}' || c == '\n' || c == '/' || c.is_whitespace())
+        .unwrap_or(s.len());
+    (len > 0 && !s.starts_with(['{', '['])).then_some(len)
 }
 
 /// Byte length of the JSON string literal at the start of `s`.
@@ -330,6 +381,14 @@ mod tests {
 
         let added = set_string("{\n  \"x\": 1\n}", "workbench.colorTheme", "B");
         assert_eq!(jsonc::parse(&added).unwrap()["workbench.colorTheme"], "B");
+        let n = set_value(
+            "{ \"editor.fontSize\": 13.5, // size\n}",
+            "editor.fontSize",
+            &16.into(),
+        );
+        assert_eq!(n, "{ \"editor.fontSize\": 16, // size\n}");
+        let b = set_value("{\"a\": true}", "a", &false.into());
+        assert_eq!(jsonc::parse(&b).unwrap()["a"], false);
         let empty = set_string("{}", "workbench.colorTheme", "C");
         assert_eq!(jsonc::parse(&empty).unwrap()["workbench.colorTheme"], "C");
     }

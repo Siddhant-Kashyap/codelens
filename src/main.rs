@@ -3,6 +3,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod agent;
+mod assets;
 mod chrome;
 mod doc;
 mod fonts;
@@ -138,89 +139,87 @@ fn main() {
         },
     };
 
-    application().run(move |cx: &mut App| {
-        // GPUI silently falls back to headless (invisible) mode when it can't
-        // reach a display server. A viewer with no window is useless: fail loudly.
-        if cx.displays().is_empty() {
-            eprintln!(
-                "codelens: no display found. Run it from a desktop session \
+    application()
+        .with_assets(assets::Assets)
+        .run(move |cx: &mut App| {
+            // GPUI silently falls back to headless (invisible) mode when it can't
+            // reach a display server. A viewer with no window is useless: fail loudly.
+            if cx.displays().is_empty() {
+                eprintln!(
+                    "codelens: no display found. Run it from a desktop session \
                  (WAYLAND_DISPLAY or DISPLAY must be set)."
-            );
-            std::process::exit(1);
-        }
-        #[cfg(target_os = "macos")]
-        set_dock_icon();
-        fonts::load(cx);
-        settings::reload();
-        theme::settings_changed(cx);
-        watch_settings(cx);
-        workspace::bind_keys(cx);
-        cx.on_action(|_: &workspace::Quit, cx| cx.quit());
-        cx.on_action(
-            |_: &workspace::OpenSettings, cx| match settings::ensure_file() {
-                Ok(path) => cx.open_with_system(&path),
-                Err(err) => theme::set_notice(format!("Could not create settings.json: {err}")),
-            },
-        );
-        cx.on_action(|_: &workspace::InstallTheme, cx| install_theme_prompt(cx));
-        // macOS shows an app menu; elsewhere this is a no-op.
-        cx.set_menus([gpui::Menu {
-            name: "codelens".into(),
-            items: vec![
-                gpui::MenuItem::action("Open Folder…", workspace::OpenFolder),
-                gpui::MenuItem::separator(),
-                gpui::MenuItem::action("Settings…", workspace::OpenSettings),
-                gpui::MenuItem::action("Color Theme…", workspace::SelectTheme),
-                gpui::MenuItem::action("Install Theme from VSIX…", workspace::InstallTheme),
-                gpui::MenuItem::separator(),
-                gpui::MenuItem::action("Quit codelens", workspace::Quit),
-            ],
-            disabled: false,
-        }]);
-        // Closing the last window quits, on every platform (macOS would keep
-        // a windowless app running otherwise).
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
+                );
+                std::process::exit(1);
             }
-        })
-        .detach();
-        let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some("codelens".into()),
+            #[cfg(target_os = "macos")]
+            set_dock_icon();
+            fonts::load(cx);
+            settings::reload();
+            theme::settings_changed(cx);
+            watch_settings(cx);
+            workspace::bind_keys(cx);
+            cx.on_action(|_: &workspace::Quit, cx| cx.quit());
+            // Outside a project window (start screen), Settings opens the file.
+            cx.on_action(|_: &workspace::OpenSettings, _| settings::open_in_editor());
+            cx.on_action(|_: &workspace::InstallTheme, cx| install_theme_prompt(cx));
+            // macOS shows an app menu; elsewhere this is a no-op.
+            cx.set_menus([gpui::Menu {
+                name: "codelens".into(),
+                items: vec![
+                    gpui::MenuItem::action("Open Folder…", workspace::OpenFolder),
+                    gpui::MenuItem::separator(),
+                    gpui::MenuItem::action("Settings…", workspace::OpenSettings),
+                    gpui::MenuItem::action("Color Theme…", workspace::SelectTheme),
+                    gpui::MenuItem::action("Install Theme from VSIX…", workspace::InstallTheme),
+                    gpui::MenuItem::separator(),
+                    gpui::MenuItem::action("Quit codelens", workspace::Quit),
+                ],
+                disabled: false,
+            }]);
+            // Closing the last window quits, on every platform (macOS would keep
+            // a windowless app running otherwise).
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("codelens".into()),
+                    ..Default::default()
+                }),
+                app_id: Some("codelens".into()),
+                // Draw our own title bar where the compositor won't (GNOME/Wayland).
+                window_decorations: Some(WindowDecorations::Client),
                 ..Default::default()
-            }),
-            app_id: Some("codelens".into()),
-            // Draw our own title bar where the compositor won't (GNOME/Wayland).
-            window_decorations: Some(WindowDecorations::Client),
-            ..Default::default()
-        };
-        match path {
-            Some(path) => cx
-                .open_window(options, move |window, cx| {
-                    let view = cx.new(|cx| Workspace::new(path, cx));
-                    let (title, focus) = {
-                        let ws = view.read(cx);
-                        (ws.title(), ws.focus_handle().clone())
-                    };
-                    window.set_window_title(&title);
-                    window.focus(&focus, cx);
-                    view
-                })
-                .detach_and_log_err(cx),
-            None => cx
-                .open_window(options, |window, cx| {
-                    let view = cx.new(launcher::Launcher::new);
-                    let focus = view.read(cx).focus_handle().clone();
-                    window.focus(&focus, cx);
-                    view
-                })
-                .detach_and_log_err(cx),
-        }
-        cx.activate(true);
-    });
+            };
+            match path {
+                Some(path) => cx
+                    .open_window(options, move |window, cx| {
+                        let view = cx.new(|cx| Workspace::new(path, cx));
+                        let (title, focus) = {
+                            let ws = view.read(cx);
+                            (ws.title(), ws.focus_handle().clone())
+                        };
+                        window.set_window_title(&title);
+                        window.focus(&focus, cx);
+                        view
+                    })
+                    .detach_and_log_err(cx),
+                None => cx
+                    .open_window(options, |window, cx| {
+                        let view = cx.new(launcher::Launcher::new);
+                        let focus = view.read(cx).focus_handle().clone();
+                        window.focus(&focus, cx);
+                        view
+                    })
+                    .detach_and_log_err(cx),
+            }
+            cx.activate(true);
+        });
 }
 
 /// Applies `settings.json` edits and system light/dark switches as they happen.

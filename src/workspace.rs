@@ -19,6 +19,7 @@ use crate::summarize::{self, Summary};
 use crate::theme;
 use crate::tree::FileTree;
 
+mod settings_panel;
 mod theme_picker;
 mod ui;
 
@@ -239,6 +240,7 @@ pub struct Workspace {
     explain_task: Option<Task<()>>,
     _watcher: Option<notify::RecommendedWatcher>,
     picker: Option<theme_picker::ThemePicker>,
+    settings_open: bool,
     /// Settings this view was last built with, to spot changes that need a
     /// rescan (tab size, files.exclude) rather than just a repaint.
     settings_seen: std::sync::Arc<crate::settings::Settings>,
@@ -289,6 +291,7 @@ impl Workspace {
             explain_task: None,
             _watcher: None,
             picker: None,
+            settings_open: false,
             settings_seen: crate::settings::get(),
             _settings_sub: cx.observe_global::<crate::theme::SettingsVersion>(|this, cx| {
                 let now = crate::settings::get();

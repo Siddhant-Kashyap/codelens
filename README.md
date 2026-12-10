@@ -131,7 +131,7 @@ On macOS, `Ctrl` shortcuts below are `Cmd`.
 | `Ctrl+1` / `Ctrl+2` | Changes / Files tab |
 | `Ctrl+O` | Open folder |
 | `Ctrl+K Ctrl+T` | Color theme (type to filter, `↑` `↓` to preview, `Enter` to keep) |
-| `Ctrl+,` | Settings |
+| `Ctrl+,` | Settings (also the gear, bottom left) |
 | `Ctrl+Q` | Quit |
 
 ## Themes and settings
@@ -152,9 +152,10 @@ or use **Install Theme from VSIX…** in the app menu. codelens reads a
 theme's colors and token colors; it doesn't run extension code, so other
 kinds of VS Code extensions aren't supported.
 
-Settings live in `settings.json` (`Ctrl+,` opens it), in the same format and
-with the same names as VS Code's, so you can copy settings across. Changes
-apply as soon as you save.
+The **gear** at the bottom of the left bar (or `Ctrl+,`) opens Settings, and
+the **palette** next to it opens the theme picker. Settings are stored in
+`settings.json`, in the same format and with the same names as VS Code's, so
+you can copy settings across; edits to the file apply as soon as you save.
 
 | Setting | Default | |
 |---|---|---|

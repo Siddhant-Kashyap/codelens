@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows
   VSCodium appear automatically; `codelens install-theme FILE.vsix` (or
   **Install Theme from VSIX…**) adds more. `codelens themes` lists them.
 - Theme picker (`Ctrl+K Ctrl+T`) with live preview.
+- Settings screen (gear button, bottom left, or `Ctrl+,`) and a theme button
+  (palette icon).
 - `settings.json` in VS Code's format (`Ctrl+,`), applied on save: theme,
   following the system light/dark mode, editor and UI fonts and sizes, line
   height, tab size, line numbers, default view, and `files.exclude`.
