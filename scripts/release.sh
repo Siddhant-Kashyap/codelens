@@ -25,12 +25,21 @@ if git rev-parse -q --verify "refs/tags/$tag" >/dev/null || git ls-remote --exit
   fail "$tag already exists"
 fi
 
-# Every check on the commit must have passed (skipped ones are fine).
+# The checks master's rules require must have passed on this commit. Other
+# checks (like the macOS tests, often stuck in GitHub's queue) are shown but
+# don't block: the release build still has to build macOS before publishing.
 repo=$(gh repo view --json nameWithOwner -q .nameWithOwner)
-bad=$(gh api "repos/$repo/commits/$commit/check-runs?per_page=100" \
-  -q '.check_runs[] | select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral") | "\(.name): \(.status) \(.conclusion // "")"')
-[ -z "$bad" ] || fail "checks on master (${commit:0:7}) have not all passed:
-$bad"
+runs=$(gh api "repos/$repo/commits/$commit/check-runs?per_page=100" \
+  -q '.check_runs[] | "\(.name)\t\(.status)\t\(.conclusion // "")"')
+required=$(gh api "repos/$repo/rules/branches/master" \
+  -q '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context')
+while IFS= read -r check; do
+  [ -n "$check" ] || continue
+  # A check that was rerun has several results; one success is enough.
+  printf '%s\n' "$runs" | awk -F'\t' -v n="$check" '$1 == n && $3 == "success" { ok = 1 } END { exit !ok }' ||
+    fail "required check \"$check\" has not passed on master (${commit:0:7}) yet"
+done <<< "$required"
+printf '%s\n' "$runs" | awk -F'\t' '$3 != "success" && $3 != "skipped" && $1 != "" { print "release: note: " $1 " is " $2 " " $3 " (not required)" }'
 
 git tag -a "$tag" -m "codelens $version" "$commit"
 git push -q origin "$tag"
