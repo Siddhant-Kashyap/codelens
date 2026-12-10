@@ -39,6 +39,8 @@ pub struct Settings {
     pub default_full: bool,
     /// `files.exclude`: glob patterns hidden from the file tree.
     pub files_exclude: Vec<String>,
+    /// `diffEditor.renderSideBySide`: split (side-by-side) diff.
+    pub split: bool,
     /// Why the file could not be read, if it couldn't.
     pub error: Option<String>,
 }
@@ -59,6 +61,7 @@ impl Default for Settings {
             line_numbers: true,
             default_full: false,
             files_exclude: Vec::new(),
+            split: false,
             error: None,
         }
     }
@@ -159,6 +162,10 @@ pub fn from_value(v: &Value) -> Settings {
         line_numbers: str_of("editor.lineNumbers").as_deref() != Some("off"),
         default_full: str_of("codelens.defaultView").as_deref() == Some("full"),
         files_exclude,
+        split: v
+            .get("diffEditor.renderSideBySide")
+            .and_then(Value::as_bool)
+            .unwrap_or(d.split),
         error: None,
     }
 }
@@ -196,6 +203,8 @@ const TEMPLATE: &str = r#"// codelens settings: same format and names as VS Code
   "editor.lineNumbers": "on",
   // How changed files open: "diff" or "full"
   "codelens.defaultView": "diff",
+  // Diff layout: false = unified (one column), true = split (side by side)
+  "diffEditor.renderSideBySide": false,
 
   // Hide files and folders from the file tree (glob patterns).
   "files.exclude": {

@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Split diff: old and new side by side, next to the unified view. Switch with
+  `S`, the Unified / Split control, or `diffEditor.renderSideBySide`.
+- Tabs: opening a file adds a tab instead of replacing the current one; each
+  tab remembers its scroll position. Close with ×, middle-click or `Ctrl+W`.
+- Line blame: click a line to see who last changed it, when, in which commit,
+  and any `Co-authored-by` names. Uncommitted lines say so.
 - Markdown preview: `.md` files open rendered (headings, lists, task lists,
   tables, quotes, highlighted code blocks, local images, README-style HTML).
   Changed blocks are marked in the margin. Links open in the browser, or in

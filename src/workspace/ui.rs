@@ -30,6 +30,17 @@ const ACTIVITY_W: f32 = 52.;
 const SIDEBAR_W: f32 = 288.;
 const GUTTER_NUM_W: f32 = 50.;
 
+/// Which side of the diff a row is drawn for.
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    /// Unified view: one full-width row.
+    Both,
+    /// Split view, left: the old file.
+    Old,
+    /// Split view, right: the new file.
+    New,
+}
+
 impl Workspace {
     fn is_open(&self, rel: &Path) -> bool {
         self.open.as_ref().is_some_and(|o| o.rel == rel) || self.loading.as_deref() == Some(rel)
@@ -543,37 +554,93 @@ impl Workspace {
             return bar.into_any_element();
         };
 
+        // One tab per open file; the active one is raised and underlined.
+        let active_rel = self.loading.clone().unwrap_or_else(|| open.rel.clone());
+        let tabs = self.tabs.iter().enumerate().map(|(i, rel)| {
+            let active = *rel == active_rel;
+            let kind = self.change_kind(rel);
+            let (open_rel, close_rel, middle_rel) = (rel.clone(), rel.clone(), rel.clone());
+            div()
+                .id(("tab", i))
+                .group("tab")
+                .relative()
+                .flex_none()
+                .h_full()
+                .pl_3()
+                .pr(px(6.))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .cursor_pointer()
+                .border_r_1()
+                .border_color(Theme::border())
+                .when(active, |d| d.bg(Theme::editor_bg()))
+                .when(!active, |d| d.hover(|s| s.bg(Theme::hover())))
+                .child(badge(rel))
+                .child(
+                    div()
+                        .text_color(if active {
+                            Theme::text()
+                        } else {
+                            Theme::text_muted()
+                        })
+                        .when(active, |d| d.font_weight(FontWeight::MEDIUM))
+                        .child(file_name(rel)),
+                )
+                .when_some(kind, |d, k| {
+                    d.child(div().size(px(7.)).rounded_full().bg(kind_color(k)))
+                })
+                .child(
+                    div()
+                        .id(("tab-close", i))
+                        .size(px(18.))
+                        .rounded_md()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(14.))
+                        .text_color(Theme::text_faint())
+                        // Shown on the active tab and on hover, like VS Code.
+                        .when(!active, |d| {
+                            d.invisible().group_hover("tab", |s| s.visible())
+                        })
+                        .hover(|s| s.bg(Theme::hover()).text_color(Theme::text()))
+                        .child("\u{d7}")
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.close_tab(&close_rel, cx);
+                        })),
+                )
+                .when(active, |d| {
+                    // Glowing accent underline.
+                    d.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(2.))
+                            .bg(Theme::accent_gradient()),
+                    )
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.open_file(open_rel.clone(), cx);
+                }))
+                .on_mouse_up(
+                    MouseButton::Middle,
+                    cx.listener(move |this, _, _, cx| this.close_tab(&middle_rel, cx)),
+                )
+        });
         let tab = div()
-            .relative()
+            .id("tabs")
+            .flex_1()
+            .min_w_0()
             .h_full()
-            .px_4()
             .flex()
             .flex_row()
-            .items_center()
-            .gap_2()
-            .bg(Theme::editor_bg())
-            .border_r_1()
-            .border_color(Theme::border())
-            .child(badge(&open.rel))
-            .child(
-                div()
-                    .text_color(Theme::text())
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(file_name(&open.rel)),
-            )
-            .when_some(open.kind, |d, k| {
-                d.child(div().size(px(7.)).rounded_full().bg(kind_color(k)))
-            })
-            // Glowing accent underline.
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(2.))
-                    .bg(Theme::accent_gradient()),
-            );
+            .overflow_x_scroll()
+            .children(tabs);
 
         // `None` is the Markdown preview.
         let segment = |id: &'static str, label: &'static str, mode: Option<Mode>, active: bool| {
@@ -607,8 +674,48 @@ impl Workspace {
         let is_md = open.markdown.is_some();
         let previewing = self.showing_preview();
 
+        // Unified / Split, for the diff.
+        let split = crate::settings::get().split;
+        let layout_toggle =
+            (!previewing && open.doc.has_diff && self.mode == Mode::Diff).then(|| {
+                let seg = |id: &'static str, label: &'static str, on: bool, active: bool| {
+                    div()
+                        .id(id)
+                        .h_full()
+                        .px(px(11.))
+                        .rounded_md()
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .when(active, |d| d.bg(Theme::raised()).text_color(Theme::text()))
+                        .when(!active, |d| {
+                            d.text_color(Theme::text_muted())
+                                .hover(|s| s.text_color(Theme::text()))
+                        })
+                        .child(label)
+                        .on_click(
+                            cx.listener(move |this, _: &ClickEvent, _, cx| this.set_split(on, cx)),
+                        )
+                };
+                div()
+                    .h(px(28.))
+                    .mb(px(6.))
+                    .mr_2()
+                    .p(px(3.))
+                    .flex()
+                    .flex_row()
+                    .gap(px(2.))
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(Theme::border())
+                    .child(seg("layout-unified", "Unified", false, !split))
+                    .child(seg("layout-split", "Split", true, split))
+            });
+
         bar.child(tab)
-            .child(div().flex_1())
+            .children(layout_toggle)
             .when(open.doc.has_diff || is_md, |d| {
                 d.child(
                     div()
@@ -791,7 +898,12 @@ impl Workspace {
             }),
         )
         .track_scroll(&self.scroll)
-        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+        // Split halves clip long lines; unified scrolls sideways.
+        .with_horizontal_sizing_behavior(if self.split_view() {
+            ListHorizontalSizingBehavior::FitList
+        } else {
+            ListHorizontalSizingBehavior::Unconstrained
+        })
         .size_full()
         .pt(px(6.))
         .font_family(theme::code_font())
@@ -1073,7 +1185,33 @@ impl Workspace {
         let open = self.open.as_ref().unwrap();
         let diff_view = self.mode == Mode::Diff && open.doc.has_diff;
         match &open.items[ix] {
-            Item::Row(r) => self.render_row(*r, ix, diff_view, cx).into_any_element(),
+            Item::Row(r) => self
+                .render_row(*r, ix, diff_view, Side::Both, cx)
+                .into_any_element(),
+            Item::Pair { left, right } => {
+                let half = |row: Option<usize>, side: Side, cx: &mut Context<Self>| match row {
+                    Some(r) => self
+                        .render_row(r, ix, diff_view, side, cx)
+                        .into_any_element(),
+                    // Nothing on this side: a quiet filler.
+                    None => div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .bg(Theme::gutter_bg())
+                        .into_any_element(),
+                };
+                let (left, right) = (*left, *right);
+                div()
+                    .h(theme::line_height())
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .child(half(left, Side::Old, cx))
+                    .child(div().w(px(1.)).h_full().bg(Theme::border_strong()))
+                    .child(half(right, Side::New, cx))
+                    .into_any_element()
+            }
             Item::Card { card, line, .. } => self
                 .render_card_line(*card, *line, ix, diff_view)
                 .into_any_element(),
@@ -1233,6 +1371,7 @@ impl Workspace {
                         .font_weight(FontWeight::BOLD)
                         .text_size(px(10.))
                         .child(match self.mode {
+                            Mode::Diff if self.split_view() => "SPLIT",
                             Mode::Diff => "DIFF",
                             Mode::Full => "FULL",
                         }),
@@ -1261,6 +1400,7 @@ impl Workspace {
         r: usize,
         ix: usize,
         diff_view: bool,
+        side: Side,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let open = self.open.as_ref().unwrap();
@@ -1352,9 +1492,12 @@ impl Workspace {
             });
 
         div()
-            .id(("row", ix))
+            .id(("row", ix * 3 + side as usize))
             .h(theme::line_height())
-            .w_full()
+            .when(side == Side::Both, |d| d.w_full())
+            .when(side != Side::Both, |d| {
+                d.flex_1().min_w_0().overflow_hidden()
+            })
             .flex()
             .flex_row()
             .cursor_text()
@@ -1392,8 +1535,13 @@ impl Workspace {
                     .text_size(px(12.))
                     .text_color(num_color)
                     .bg(gutter_bg)
-                    .when(diff_view, |d| d.child(line_no(row.old_no)))
-                    .child(line_no(row.new_no)),
+                    .map(|d| match side {
+                        Side::Both if diff_view => {
+                            d.child(line_no(row.old_no)).child(line_no(row.new_no))
+                        }
+                        Side::Both | Side::New => d.child(line_no(row.new_no)),
+                        Side::Old => d.child(line_no(row.old_no)),
+                    }),
             )
             .child(
                 div()
@@ -1441,6 +1589,53 @@ impl Workspace {
                     })
                     .child(text),
             )
+            .children(self.render_blame(r, side))
+    }
+
+    /// Who last changed the clicked line: shown after its text.
+    fn render_blame(&self, r: usize, side: Side) -> Option<impl IntoElement> {
+        if self.blame_row != Some(r) || !self.is_repo {
+            return None;
+        }
+        let open = self.open.as_ref()?;
+        let row = &open.doc.rows[r];
+        // Unchanged lines show on both sides of a split; annotate the right.
+        if side == Side::Old && row.kind == RowKind::Context {
+            return None;
+        }
+        let (new_side, line) = match (side, row.new_no, row.old_no) {
+            (Side::Old, _, Some(old)) => (false, old),
+            (_, Some(new), _) => (true, new),
+            (_, None, Some(old)) => (false, old),
+            _ => return None,
+        };
+        let text = match &open.blame {
+            None => "Loading blame\u{2026}".to_string(),
+            Some(blame) => match blame.line(new_side, line) {
+                None => return None,
+                Some(b) if b.uncommitted() => "You \u{b7} Not committed yet".to_string(),
+                Some(b) => format!(
+                    "{} \u{b7} {} \u{b7} {} \u{b7} {}",
+                    b.authors.join(", "),
+                    ago(b.time.max(0) as u64),
+                    b.commit,
+                    b.summary
+                ),
+            },
+        };
+        Some(
+            div()
+                .flex_none()
+                .ml(px(28.))
+                .pr_8()
+                .flex()
+                .items_center()
+                .whitespace_nowrap()
+                .font_family(theme::ui_font())
+                .text_size(px(12.))
+                .text_color(Theme::text_faint())
+                .child(text),
+        )
     }
 
     /// One line of an annotation card. Consecutive lines form one block.
@@ -1558,6 +1753,8 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::select_theme))
             .on_action(cx.listener(Self::toggle_settings))
             .on_action(cx.listener(Self::toggle_preview))
+            .on_action(cx.listener(Self::toggle_split))
+            .on_action(cx.listener(Self::close_active_tab))
             .on_action(cx.listener(Self::next_change))
             .on_action(cx.listener(Self::prev_change))
             .on_action(cx.listener(Self::next_file))

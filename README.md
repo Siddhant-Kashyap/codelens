@@ -118,6 +118,9 @@ On macOS, `Ctrl` shortcuts below are `Cmd`.
 |---|---|
 | `D` | Toggle Diff / Full |
 | `P` | Markdown: rendered preview / source |
+| `S` | Diff: unified / split (side by side) |
+| `Ctrl+W` | Close the current tab |
+| Click a line | Show who last changed it: author, co-authors, when, commit |
 | `N` / `F7` | Next change (continues into the next file) |
 | `Shift+N` / `Shift+F7` | Previous change |
 | `]` / `Alt+↓` | Next changed file |

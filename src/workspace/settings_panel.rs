@@ -168,6 +168,16 @@ impl Workspace {
                     }),
                 ),
             ))
+            .child(row(
+                "Diff layout",
+                "diffEditor.renderSideBySide \u{b7} or press S",
+                segmented_labels(
+                    ("Unified", "Split"),
+                    !s.split,
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.set_split(false, cx)),
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.set_split(true, cx)),
+                ),
+            ))
             .child(section("Interface"))
             .child(row(
                 "Interface font size",
@@ -437,6 +447,15 @@ fn segmented(
     on_first: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_second: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
+    segmented_labels(("Diff", "Full"), first, on_first, on_second)
+}
+
+fn segmented_labels(
+    labels: (&'static str, &'static str),
+    first: bool,
+    on_first: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    on_second: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> AnyElement {
     let seg = |id: &'static str, label: &'static str, active: bool| {
         div()
             .id(id)
@@ -465,7 +484,17 @@ fn segmented(
         .border_color(Theme::border_strong())
         .flex()
         .flex_row()
-        .child(seg("set-diff", "Diff", first).on_click(on_first))
-        .child(seg("set-full", "Full", !first).on_click(on_second))
+        .child(seg(ids(labels.0), labels.0, first).on_click(on_first))
+        .child(seg(ids(labels.1), labels.1, !first).on_click(on_second))
         .into_any_element()
+}
+
+/// A stable element id for a segment label.
+fn ids(label: &'static str) -> &'static str {
+    match label {
+        "Diff" => "set-diff",
+        "Full" => "set-full",
+        "Unified" => "set-unified",
+        _ => "set-split",
+    }
 }

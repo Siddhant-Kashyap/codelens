@@ -126,6 +126,12 @@ pub enum Item {
         line: usize,
         row: usize,
     },
+    /// Split view: an old row (left) beside a new row (right). Unchanged
+    /// lines have the same row on both sides.
+    Pair {
+        left: Option<usize>,
+        right: Option<usize>,
+    },
 }
 
 impl Item {
@@ -134,8 +140,63 @@ impl Item {
             Item::Row(r) => *r,
             Item::Fold(range) => range.start,
             Item::Card { row, .. } => *row,
+            Item::Pair { left, right } => left.or(*right).unwrap_or(0),
         }
     }
+
+    /// The last row this item shows.
+    fn last_row(&self) -> usize {
+        match self {
+            Item::Pair { left, right } => left.max(right).unwrap_or(0),
+            Item::Fold(range) => range.end.saturating_sub(1),
+            other => other.first_row(),
+        }
+    }
+}
+
+/// Turns a unified layout into a split one: each run of removed rows is
+/// paired line by line with the added rows that follow it.
+pub fn split(items: Vec<Item>, rows: &[Row]) -> Vec<Item> {
+    let mut out = Vec::with_capacity(items.len());
+    let mut removed: Vec<usize> = Vec::new();
+    let mut added: Vec<usize> = Vec::new();
+    let flush = |out: &mut Vec<Item>, removed: &mut Vec<usize>, added: &mut Vec<usize>| {
+        for k in 0..removed.len().max(added.len()) {
+            out.push(Item::Pair {
+                left: removed.get(k).copied(),
+                right: added.get(k).copied(),
+            });
+        }
+        removed.clear();
+        added.clear();
+    };
+    for item in items {
+        match item {
+            Item::Row(r) => match rows[r].kind {
+                RowKind::Removed => {
+                    // A removed run after added lines starts a new block.
+                    if !added.is_empty() {
+                        flush(&mut out, &mut removed, &mut added);
+                    }
+                    removed.push(r);
+                }
+                RowKind::Added => added.push(r),
+                RowKind::Context => {
+                    flush(&mut out, &mut removed, &mut added);
+                    out.push(Item::Pair {
+                        left: Some(r),
+                        right: Some(r),
+                    });
+                }
+            },
+            other => {
+                flush(&mut out, &mut removed, &mut added);
+                out.push(other);
+            }
+        }
+    }
+    flush(&mut out, &mut removed, &mut added);
+    out
 }
 
 pub struct Doc {
@@ -422,10 +483,24 @@ pub fn line_stats(old: &str, new: &str) -> (usize, usize) {
 
 /// Index of the item that shows `row`, or the closest one after it.
 pub fn item_for_row(items: &[Item], row: usize) -> usize {
+    // Split layouts aren't sorted by a single row; find the first item that
+    // reaches the row.
+    if items.iter().any(|i| matches!(i, Item::Pair { .. })) {
+        let exact = items.iter().position(|item| match item {
+            Item::Pair { left, right } => *left == Some(row) || *right == Some(row),
+            Item::Row(r) => *r == row,
+            Item::Fold(range) => range.contains(&row),
+            Item::Card { .. } => false,
+        });
+        return exact
+            .or_else(|| items.iter().position(|item| item.last_row() >= row))
+            .unwrap_or(items.len().saturating_sub(1));
+    }
     let ix = items.partition_point(|item| match item {
         Item::Row(r) => *r < row,
         Item::Fold(range) => range.end <= row,
         Item::Card { row: r, .. } => *r < row,
+        Item::Pair { .. } => unreachable!(),
     });
     ix.min(items.len().saturating_sub(1))
 }
@@ -504,6 +579,39 @@ pub fn row_for_item(items: &[Item], ix: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_pairs_changes_side_by_side() {
+        // a, b→B, removed c, added d+e, f
+        let old = "a\nb\nc\nf\n";
+        let new = "a\nB\nd\ne\nf\n";
+        let doc = Doc::load(Path::new("x.txt"), Some(old), new.as_bytes());
+        let items = split(doc.layout(Mode::Diff, &[], false), &doc.rows);
+        let text = |r: Option<usize>| r.map_or("·", |r| doc.rows[r].text.as_str());
+        let pairs: Vec<(String, String)> = items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Pair { left, right } => {
+                    Some((text(*left).to_string(), text(*right).to_string()))
+                }
+                _ => None,
+            })
+            .collect();
+        let expect = [("a", "a"), ("b", "B"), ("c", "d"), ("·", "e"), ("f", "f")];
+        assert_eq!(
+            pairs,
+            expect.map(|(l, r)| (l.to_string(), r.to_string())).to_vec()
+        );
+        // Every row is reachable.
+        for (r, row) in doc.rows.iter().enumerate() {
+            let ix = item_for_row(&items, r);
+            assert!(
+                matches!(items[ix], Item::Pair { left, right } if left == Some(r) || right == Some(r)),
+                "row {r} ({})",
+                row.text
+            );
+        }
+    }
 
     fn kinds(doc: &Doc) -> String {
         doc.rows
