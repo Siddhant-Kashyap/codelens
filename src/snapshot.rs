@@ -31,6 +31,9 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
     cx.allow_parking();
     cx.update(|cx| {
         crate::fonts::load(cx);
+        // Settings (and so the theme) come from $XDG_CONFIG_HOME/codelens.
+        crate::settings::reload();
+        crate::theme::settings_changed(cx);
         workspace::bind_keys(cx);
     });
 

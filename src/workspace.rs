@@ -19,6 +19,7 @@ use crate::summarize::{self, Summary};
 use crate::theme;
 use crate::tree::FileTree;
 
+mod theme_picker;
 mod ui;
 
 actions!(
@@ -46,6 +47,9 @@ actions!(
         ToggleCards,
         ToggleSince,
         OpenFolder,
+        OpenSettings,
+        SelectTheme,
+        InstallTheme,
     ]
 );
 
@@ -72,7 +76,7 @@ pub fn cmd_label(key: &str) -> String {
 
 pub fn bind_keys(cx: &mut App) {
     // Single-key shortcuts must not fire while typing in the search box.
-    const VIEW: Option<&str> = Some("Workspace && !searching");
+    const VIEW: Option<&str> = Some("Workspace && !searching && !picking");
     cx.bind_keys([
         KeyBinding::new("d", ToggleMode, VIEW),
         KeyBinding::new("f7", NextChange, None),
@@ -105,6 +109,16 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("a", ToggleCards, VIEW),
         KeyBinding::new("t", ToggleSince, VIEW),
         KeyBinding::new(cmd!("o"), OpenFolder, None),
+        KeyBinding::new(cmd!(","), OpenSettings, None),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-k cmd-t"
+            } else {
+                "ctrl-k ctrl-t"
+            },
+            SelectTheme,
+            None,
+        ),
     ]);
 }
 
@@ -224,6 +238,11 @@ pub struct Workspace {
     watch_task: Option<Task<()>>,
     explain_task: Option<Task<()>>,
     _watcher: Option<notify::RecommendedWatcher>,
+    picker: Option<theme_picker::ThemePicker>,
+    /// Settings this view was last built with, to spot changes that need a
+    /// rescan (tab size, files.exclude) rather than just a repaint.
+    settings_seen: std::sync::Arc<crate::settings::Settings>,
+    _settings_sub: gpui::Subscription,
 }
 
 impl Workspace {
@@ -247,7 +266,11 @@ impl Workspace {
             edits: Vec::new(),
             open: None,
             loading: None,
-            mode: Mode::Diff,
+            mode: if crate::settings::get().default_full {
+                Mode::Full
+            } else {
+                Mode::Diff
+            },
             show_cards: true,
             current_hunk: None,
             pending_jump: None,
@@ -265,6 +288,18 @@ impl Workspace {
             watch_task: None,
             explain_task: None,
             _watcher: None,
+            picker: None,
+            settings_seen: crate::settings::get(),
+            _settings_sub: cx.observe_global::<crate::theme::SettingsVersion>(|this, cx| {
+                let now = crate::settings::get();
+                let rescan = now.tab_size != this.settings_seen.tab_size
+                    || now.files_exclude != this.settings_seen.files_exclude;
+                this.settings_seen = now;
+                if rescan {
+                    this.refresh(cx);
+                }
+                cx.notify();
+            }),
         };
         this.refresh(cx);
         this.start_watcher(cx);
@@ -725,10 +760,10 @@ impl Workspace {
         let state = self.scroll.0.borrow();
         let handle = &state.base_handle;
         let viewport = f32::from(handle.bounds().size.height);
-        let content = open.items.len() as f32 * f32::from(theme::LINE_HEIGHT);
+        let content = open.items.len() as f32 * f32::from(theme::line_height());
         let min_y = -(content - viewport).max(0.);
         let mut offset = handle.offset();
-        let y = f32::from(offset.y) - lines * f32::from(theme::LINE_HEIGHT);
+        let y = f32::from(offset.y) - lines * f32::from(theme::line_height());
         offset.y = px(y.clamp(min_y, 0.));
         handle.set_offset(offset);
         drop(state);
@@ -737,7 +772,7 @@ impl Workspace {
 
     fn page_lines(&self) -> f32 {
         let height = f32::from(self.scroll.0.borrow().base_handle.bounds().size.height);
-        (height / f32::from(theme::LINE_HEIGHT) - 2.).max(1.)
+        (height / f32::from(theme::line_height()) - 2.).max(1.)
     }
 
     fn scroll_up(&mut self, _: &ScrollUp, _: &mut Window, cx: &mut Context<Self>) {
@@ -1080,7 +1115,7 @@ struct Scan {
 }
 
 fn scan(root: &Path, is_repo: bool, since: Since) -> Scan {
-    let tree = FileTree::scan(root);
+    let tree = FileTree::scan(root, &crate::settings::get().files_exclude);
     let Some(repo) = is_repo.then(|| Repo::discover(root).ok()).flatten() else {
         return Scan {
             changes: Vec::new(),

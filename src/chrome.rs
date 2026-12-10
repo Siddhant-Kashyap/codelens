@@ -43,7 +43,7 @@ fn titlebar(title: SharedString, maximized: bool) -> impl IntoElement {
             .text_color(Theme::text_muted())
             .hover(move |s| {
                 if danger {
-                    s.bg(theme::c(0xe5484d)).text_color(gpui::white())
+                    s.bg(Theme::danger()).text_color(gpui::white())
                 } else {
                     s.bg(Theme::hover()).text_color(Theme::text())
                 }
@@ -52,12 +52,12 @@ fn titlebar(title: SharedString, maximized: bool) -> impl IntoElement {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(icon)
     };
-    let line = || div().w(px(10.)).h(px(1.)).bg(gpui::white().opacity(0.75));
+    let line = || div().w(px(10.)).h(px(1.)).bg(Theme::text_muted());
     let square = || {
         div()
             .size(px(10.))
             .border_1()
-            .border_color(gpui::white().opacity(0.75))
+            .border_color(Theme::text_muted())
             .rounded(px(1.))
     };
     let cross = || div().text_size(px(16.)).line_height(px(16.)).child("×");
@@ -88,10 +88,10 @@ fn titlebar(title: SharedString, maximized: bool) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .font_family(theme::CODE_FONT)
+                .font_family(theme::code_font())
                 .font_weight(FontWeight::EXTRA_BOLD)
                 .text_size(px(9.))
-                .text_color(Theme::chrome())
+                .text_color(Theme::on_accent())
                 .child("cl"),
         )
         .child(

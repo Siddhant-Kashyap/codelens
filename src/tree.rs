@@ -20,9 +20,21 @@ pub struct FileTree {
 }
 
 impl FileTree {
-    pub fn scan(root: &Path) -> FileTree {
+    /// Scans `root`, hiding paths that match a `files.exclude` glob.
+    pub fn scan(root: &Path, exclude: &[String]) -> FileTree {
+        let mut overrides = ignore::overrides::OverrideBuilder::new(root);
+        for glob in exclude {
+            // A leading `!` makes an override an exclusion.
+            if let Err(err) = overrides.add(&format!("!{glob}")) {
+                log::warn!("files.exclude: {glob}: {err}");
+            }
+        }
+        let overrides = overrides
+            .build()
+            .unwrap_or_else(|_| ignore::overrides::Override::empty());
         let mut paths: Vec<(PathBuf, bool)> = ignore::WalkBuilder::new(root)
             .hidden(false)
+            .overrides(overrides)
             .filter_entry(|e| e.file_name() != ".git")
             .build()
             .filter_map(Result::ok)

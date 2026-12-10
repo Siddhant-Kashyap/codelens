@@ -157,10 +157,11 @@ pub struct Doc {
 
 /// Expands tabs and drops carriage returns so columns line up.
 pub fn normalize(text: &str) -> String {
+    let tab = " ".repeat(crate::settings::get().tab_size);
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {
-            '\t' => out.push_str("    "),
+            '\t' => out.push_str(&tab),
             '\r' => {}
             c => out.push(c),
         }

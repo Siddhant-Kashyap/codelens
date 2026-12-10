@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Light theme, **codelens Daylight**, alongside the dark **codelens Midnight**.
+- VS Code color themes: themes installed in VS Code, Cursor, Windsurf or
+  VSCodium appear automatically; `codelens install-theme FILE.vsix` (or
+  **Install Theme from VSIX…**) adds more. `codelens themes` lists them.
+- Theme picker (`Ctrl+K Ctrl+T`) with live preview.
+- `settings.json` in VS Code's format (`Ctrl+,`), applied on save: theme,
+  following the system light/dark mode, editor and UI fonts and sizes, line
+  height, tab size, line numbers, default view, and `files.exclude`.
+
 ## [0.1.2]
 
 ### Fixed

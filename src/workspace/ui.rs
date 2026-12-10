@@ -57,7 +57,7 @@ impl Workspace {
                         .items_center()
                         .justify_center()
                         .text_size(px(18.))
-                        .font_family(theme::CODE_FONT)
+                        .font_family(theme::code_font())
                         .text_color(if active {
                             Theme::text()
                         } else {
@@ -96,7 +96,7 @@ impl Workspace {
                             .justify_center()
                             .text_size(px(9.5))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(Theme::chrome())
+                            .text_color(Theme::on_accent())
                             .child(if n > 99 {
                                 "99+".to_string()
                             } else {
@@ -131,10 +131,10 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .font_family(theme::CODE_FONT)
+                    .font_family(theme::code_font())
                     .font_weight(FontWeight::EXTRA_BOLD)
                     .text_size(px(13.))
-                    .text_color(Theme::chrome())
+                    .text_color(Theme::on_accent())
                     .child("cl"),
             )
             .child(item(
@@ -425,7 +425,7 @@ impl Workspace {
                             .flex()
                             .flex_row()
                             .gap(px(4.))
-                            .font_family(theme::CODE_FONT)
+                            .font_family(theme::code_font())
                             .text_size(px(10.5))
                             .when(adds > 0, |d| {
                                 d.child(div().text_color(Theme::added()).child(format!("+{adds}")))
@@ -444,7 +444,7 @@ impl Workspace {
                     .w(px(14.))
                     .flex()
                     .justify_end()
-                    .font_family(theme::CODE_FONT)
+                    .font_family(theme::code_font())
                     .text_size(px(11.))
                     .font_weight(FontWeight::BOLD)
                     .text_color(kind_color(change.kind))
@@ -568,7 +568,8 @@ impl Workspace {
                 .text_size(px(12.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .when(active, |d| {
-                    d.bg(Theme::accent_gradient()).text_color(Theme::chrome())
+                    d.bg(Theme::accent_gradient())
+                        .text_color(Theme::on_accent())
                 })
                 .when(!active, |d| {
                     d.text_color(Theme::text_muted())
@@ -716,7 +717,7 @@ impl Workspace {
                                 .min_w(px(70.))
                                 .flex()
                                 .justify_center()
-                                .font_family(theme::CODE_FONT)
+                                .font_family(theme::code_font())
                                 .text_size(px(11.5))
                                 .text_color(Theme::text_muted())
                                 .child(label),
@@ -757,9 +758,9 @@ impl Workspace {
         .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
         .size_full()
         .pt(px(6.))
-        .font_family(theme::CODE_FONT)
-        .text_size(theme::CODE_SIZE)
-        .line_height(theme::LINE_HEIGHT);
+        .font_family(theme::code_font())
+        .text_size(theme::code_size())
+        .line_height(theme::line_height());
         div()
             .size_full()
             .relative()
@@ -972,7 +973,7 @@ impl Workspace {
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .font_family(theme::UI_FONT)
+                .font_family(theme::ui_font())
                 .text_size(px(12.5))
                 .child(
                     div()
@@ -989,7 +990,7 @@ impl Workspace {
                         .bg(Theme::chrome())
                         .flex()
                         .items_center()
-                        .font_family(theme::CODE_FONT)
+                        .font_family(theme::code_font())
                         .text_color(Theme::text())
                         .child(search.query.clone())
                         // Caret
@@ -998,7 +999,7 @@ impl Workspace {
                             d.child(
                                 div()
                                     .ml_1()
-                                    .font_family(theme::UI_FONT)
+                                    .font_family(theme::ui_font())
                                     .text_color(Theme::text_faint())
                                     .child("Find in file"),
                             )
@@ -1043,14 +1044,10 @@ impl Workspace {
             Item::Fold(range) => {
                 let range = range.clone();
                 let count = range.len();
-                let gutter = if diff_view {
-                    GUTTER_NUM_W * 2.
-                } else {
-                    GUTTER_NUM_W
-                };
+                let gutter = gutter_w(diff_view);
                 div()
                     .id(("fold", ix))
-                    .h(theme::LINE_HEIGHT)
+                    .h(theme::line_height())
                     .w_full()
                     .flex()
                     .flex_row()
@@ -1075,7 +1072,7 @@ impl Workspace {
                             .bg(Theme::accent_soft())
                             .border_1()
                             .border_color(Theme::accent_border())
-                            .font_family(theme::UI_FONT)
+                            .font_family(theme::ui_font())
                             .text_size(px(11.))
                             .text_color(Theme::cyan())
                             .hover(|s| s.bg(Theme::selected()))
@@ -1112,7 +1109,7 @@ impl Workspace {
                         .bg(Theme::raised())
                         .border_1()
                         .border_color(Theme::border_strong())
-                        .font_family(theme::CODE_FONT)
+                        .font_family(theme::code_font())
                         .text_size(px(11.))
                         .text_color(Theme::text())
                         .child(k),
@@ -1134,10 +1131,10 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .font_family(theme::CODE_FONT)
+                    .font_family(theme::code_font())
                     .font_weight(FontWeight::EXTRA_BOLD)
                     .text_size(px(26.))
-                    .text_color(Theme::chrome())
+                    .text_color(Theme::on_accent())
                     .child("cl"),
             )
             .child(
@@ -1175,6 +1172,13 @@ impl Workspace {
             left = left.child(item(format!("●  {} changed", self.changes.len())));
         }
         let mut right = div().flex().flex_row().items_center().gap_4();
+        // Problems with settings.json or the chosen theme, or a short notice.
+        let message = theme::notice()
+            .or_else(|| crate::settings::get().error.clone())
+            .or_else(|| theme::theme_error().map(|e| format!("Theme: {e} (using Midnight)")));
+        if let Some(message) = message {
+            right = right.child(item(message));
+        }
         if let Some(open) = &self.open {
             if let Some(lang) = open.doc.lang {
                 right = right.child(item(lang.name().to_string()));
@@ -1189,10 +1193,7 @@ impl Workspace {
                         .rounded_sm()
                         .flex()
                         .items_center()
-                        .bg(gpui::Hsla {
-                            a: 0.18,
-                            ..gpui::white()
-                        })
+                        .bg(theme::alpha(Theme::status_fg(), 0.18))
                         .font_weight(FontWeight::BOLD)
                         .text_size(px(10.))
                         .child(match self.mode {
@@ -1212,7 +1213,7 @@ impl Workspace {
             .justify_between()
             .bg(Theme::status_gradient())
             .text_size(px(11.5))
-            .text_color(gpui::white())
+            .text_color(Theme::status_fg())
             .child(left)
             .child(right)
     }
@@ -1258,13 +1259,16 @@ impl Workspace {
                 Theme::removed(),
             ),
         };
+        let numbers = crate::settings::get().line_numbers;
         let line_no = |n: Option<u32>| {
             div()
-                .w(px(GUTTER_NUM_W))
-                .pr(px(12.))
-                .flex()
-                .justify_end()
-                .child(n.map(|n| n.to_string()).unwrap_or_default())
+                .w(px(if numbers { GUTTER_NUM_W } else { 0. }))
+                .when(numbers, |d| {
+                    d.pr(px(12.))
+                        .flex()
+                        .justify_end()
+                        .child(n.map(|n| n.to_string()).unwrap_or_default())
+                })
         };
 
         // Background layers, lowest first: changed words, search, selection.
@@ -1272,8 +1276,8 @@ impl Workspace {
         let show_emph = diff_view || row.kind == RowKind::Added;
         if show_emph {
             let emph = match row.kind {
-                RowKind::Removed => theme::ca(0xff5c7a4d),
-                _ => theme::ca(0x3ee08f45),
+                RowKind::Removed => Theme::removed_word(),
+                _ => Theme::added_word(),
             };
             layers.extend(row.emph.iter().map(|range| (range.clone(), emph)));
         }
@@ -1282,9 +1286,9 @@ impl Workspace {
                 if *mr == r {
                     let current = search.current == Some(i);
                     let color = if current {
-                        theme::ca(0xffb020b3)
+                        Theme::search_current()
                     } else {
-                        theme::ca(0xffd47940)
+                        Theme::search()
                     };
                     layers.push((range.clone(), color));
                 }
@@ -1294,7 +1298,7 @@ impl Workspace {
             .selection
             .and_then(|sel| sel.cols_in(r, row.text.len()));
         if let Some(cols) = &selected {
-            layers.push((cols.clone(), theme::ca(0x3a8dde66)));
+            layers.push((cols.clone(), Theme::selection()));
         }
         let highlights = highlight::compose(row.text.len(), &row.spans, &layers);
         let text =
@@ -1313,7 +1317,7 @@ impl Workspace {
 
         div()
             .id(("row", ix))
-            .h(theme::LINE_HEIGHT)
+            .h(theme::line_height())
             .w_full()
             .flex()
             .flex_row()
@@ -1396,7 +1400,9 @@ impl Workspace {
                     .pr_8()
                     .whitespace_nowrap()
                     .text_color(Theme::text())
-                    .when(whole_line_selected, |d| d.bg(theme::ca(0x3a8dde33)))
+                    .when(whole_line_selected, |d| {
+                        d.bg(theme::alpha(Theme::selection(), Theme::selection().a * 0.5))
+                    })
                     .child(text),
             )
     }
@@ -1414,17 +1420,13 @@ impl Workspace {
         let last = line + 1 == card.lines.len();
         let (label, color) = match card.kind {
             CardKind::Overview => ("AI · FILE", Theme::cyan()),
-            CardKind::Summary => ("AI · BLOCK", theme::c(0xa78bfa)),
-            CardKind::Note => ("◆ AGENT", theme::c(0xffb86b)),
+            CardKind::Summary => ("AI · BLOCK", Theme::ai_card()),
+            CardKind::Note => ("◆ AGENT", Theme::agent_card()),
         };
-        let gutter = if diff_view {
-            GUTTER_NUM_W * 2.
-        } else {
-            GUTTER_NUM_W
-        };
+        let gutter = gutter_w(diff_view);
         div()
             .id(("card", ix))
-            .h(theme::LINE_HEIGHT)
+            .h(theme::line_height())
             .w_full()
             .flex()
             .flex_row()
@@ -1454,7 +1456,7 @@ impl Workspace {
                             .w(px(74.))
                             .flex_none()
                             .pl(px(10.))
-                            .font_family(theme::UI_FONT)
+                            .font_family(theme::ui_font())
                             .text_size(px(9.5))
                             .font_weight(FontWeight::EXTRA_BOLD)
                             .text_color(color)
@@ -1463,7 +1465,7 @@ impl Workspace {
                     .child(
                         div()
                             .whitespace_nowrap()
-                            .font_family(theme::UI_FONT)
+                            .font_family(theme::ui_font())
                             .text_size(px(12.5))
                             .text_color(c_text_soft())
                             .child(card.lines[line].clone()),
@@ -1483,6 +1485,9 @@ impl Render for Workspace {
         context.add("Workspace");
         if self.search_focus.is_focused(window) {
             context.add("searching");
+        }
+        if self.picker.is_some() {
+            context.add("picking");
         }
         let body = div()
             .size_full()
@@ -1514,6 +1519,7 @@ impl Render for Workspace {
             .key_context(context)
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::toggle_mode))
+            .on_action(cx.listener(Self::select_theme))
             .on_action(cx.listener(Self::next_change))
             .on_action(cx.listener(Self::prev_change))
             .on_action(cx.listener(Self::next_file))
@@ -1542,13 +1548,15 @@ impl Render for Workspace {
             .size_full()
             .bg(Theme::editor_bg())
             .text_color(Theme::text())
-            .font_family(theme::UI_FONT)
-            .text_size(theme::UI_SIZE)
+            .font_family(theme::ui_font())
+            .text_size(theme::ui_size())
+            .relative()
             .child(chrome::frame(
                 window,
                 self.title().into(),
                 body.into_any_element(),
             ))
+            .children(self.render_picker(cx))
     }
 }
 
@@ -1591,7 +1599,7 @@ fn badge(path: &Path) -> impl IntoElement {
         .items_center()
         .justify_center()
         .bg(Hsla { a: 0.14, ..color })
-        .font_family(theme::CODE_FONT)
+        .font_family(theme::code_font())
         .text_size(px(8.5))
         .font_weight(FontWeight::EXTRA_BOLD)
         .text_color(color)
@@ -1622,7 +1630,7 @@ fn stat_pill(text: String, color: Hsla) -> impl IntoElement {
         .flex()
         .items_center()
         .bg(Hsla { a: 0.10, ..color })
-        .font_family(theme::CODE_FONT)
+        .font_family(theme::code_font())
         .text_size(px(11.))
         .font_weight(FontWeight::BOLD)
         .text_color(color)
@@ -1664,7 +1672,20 @@ fn ago(unix: u64) -> String {
 }
 
 fn c_text_soft() -> Hsla {
-    theme::c(0xc5cfdc)
+    Theme::text_soft()
+}
+
+/// Width of the line-number columns (two in diff view, none when
+/// `editor.lineNumbers` is off).
+fn gutter_w(diff_view: bool) -> f32 {
+    if !crate::settings::get().line_numbers {
+        return 0.;
+    }
+    if diff_view {
+        GUTTER_NUM_W * 2.
+    } else {
+        GUTTER_NUM_W
+    }
 }
 
 fn file_name(path: &Path) -> String {

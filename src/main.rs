@@ -8,15 +8,18 @@ mod doc;
 mod fonts;
 mod git;
 mod highlight;
+mod jsonc;
 mod launcher;
 mod paths;
 mod recent;
+mod settings;
 #[cfg(feature = "snapshot")]
 mod snapshot;
 mod summarize;
 mod syntax;
 mod theme;
 mod tree;
+mod vscode_theme;
 mod workspace;
 
 use std::path::PathBuf;
@@ -75,14 +78,49 @@ fn main() {
             }
             return;
         }
+        Some("install-theme") => {
+            let Some(file) = args.get(1) else {
+                eprintln!("usage: codelens install-theme FILE.vsix");
+                std::process::exit(2);
+            };
+            match vscode_theme::install_vsix(std::path::Path::new(file)) {
+                Ok(themes) => {
+                    println!("codelens: installed");
+                    for t in &themes {
+                        println!("  {}", t.label);
+                    }
+                    println!(
+                        "Choose one with Ctrl+K Ctrl+T in codelens, or set \"workbench.colorTheme\" in {}",
+                        settings::path().display()
+                    );
+                }
+                Err(err) => {
+                    eprintln!("codelens: {err:#}");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
+        Some("themes") => {
+            println!("{}  (built-in, dark)", settings::MIDNIGHT);
+            println!("{}  (built-in, light)", settings::DAYLIGHT);
+            for t in vscode_theme::discover() {
+                let kind = if t.light { "light" } else { "dark" };
+                println!("{}  ({}, {kind})", t.label, t.source);
+            }
+            return;
+        }
         Some("--version" | "-V") => {
             println!("codelens {}", env!("CARGO_PKG_VERSION"));
             return;
         }
         Some("--help" | "-h") => {
             println!(
-                "usage: codelens [FOLDER]\n       codelens install-hooks [FOLDER]\n\n\
-                 Without FOLDER, codelens shows recent projects and a folder picker."
+                "usage: codelens [FOLDER]\n       codelens install-hooks [FOLDER]\n       \
+                 codelens install-theme FILE.vsix\n       codelens themes\n\n\
+                 Without FOLDER, codelens shows recent projects and a folder picker.\n\
+                 Settings: {}",
+                settings::path().display()
             );
             return;
         }
@@ -113,13 +151,27 @@ fn main() {
         #[cfg(target_os = "macos")]
         set_dock_icon();
         fonts::load(cx);
+        settings::reload();
+        theme::settings_changed(cx);
+        watch_settings(cx);
         workspace::bind_keys(cx);
         cx.on_action(|_: &workspace::Quit, cx| cx.quit());
+        cx.on_action(
+            |_: &workspace::OpenSettings, cx| match settings::ensure_file() {
+                Ok(path) => cx.open_with_system(&path),
+                Err(err) => theme::set_notice(format!("Could not create settings.json: {err}")),
+            },
+        );
+        cx.on_action(|_: &workspace::InstallTheme, cx| install_theme_prompt(cx));
         // macOS shows an app menu; elsewhere this is a no-op.
         cx.set_menus([gpui::Menu {
             name: "codelens".into(),
             items: vec![
                 gpui::MenuItem::action("Open Folder…", workspace::OpenFolder),
+                gpui::MenuItem::separator(),
+                gpui::MenuItem::action("Settings…", workspace::OpenSettings),
+                gpui::MenuItem::action("Color Theme…", workspace::SelectTheme),
+                gpui::MenuItem::action("Install Theme from VSIX…", workspace::InstallTheme),
                 gpui::MenuItem::separator(),
                 gpui::MenuItem::action("Quit codelens", workspace::Quit),
             ],
@@ -169,6 +221,80 @@ fn main() {
         }
         cx.activate(true);
     });
+}
+
+/// Applies `settings.json` edits and system light/dark switches as they happen.
+fn watch_settings(cx: &mut App) {
+    let modified = || {
+        std::fs::metadata(settings::path())
+            .and_then(|m| m.modified())
+            .ok()
+    };
+    let mut last = modified();
+    let mut appearance = cx.window_appearance();
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(700))
+                .await;
+            let now = modified();
+            let file_changed = now != last;
+            last = now;
+            cx.update(|cx| {
+                let current = cx.window_appearance();
+                let appearance_changed = current != appearance;
+                appearance = current;
+                if (file_changed && settings::reload())
+                    || (appearance_changed && settings::get().auto_detect)
+                {
+                    theme::settings_changed(cx);
+                } else if theme::notice().is_some() {
+                    // Let an expiring status-bar notice disappear.
+                    cx.refresh_windows();
+                }
+            });
+        }
+    })
+    .detach();
+}
+
+/// "Install Theme from VSIX…": unpacks the chosen file and switches to its
+/// first theme.
+fn install_theme_prompt(cx: &mut App) {
+    let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some("Install Theme".into()),
+    });
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(paths))) = picked.await else {
+            return;
+        };
+        let Some(file) = paths.into_iter().next() else {
+            return;
+        };
+        let result = cx
+            .background_executor()
+            .spawn(async move { vscode_theme::install_vsix(&file) })
+            .await;
+        cx.update(|cx| {
+            match result.and_then(|themes| {
+                let first = themes[0].label.clone();
+                settings::write_string("workbench.colorTheme", &first)?;
+                Ok((first, themes.len()))
+            }) {
+                Ok((first, n)) => theme::set_notice(if n > 1 {
+                    format!("Installed {n} themes \u{b7} now using {first}")
+                } else {
+                    format!("Installed and switched to {first}")
+                }),
+                Err(err) => theme::set_notice(format!("Theme not installed: {err:#}")),
+            }
+            theme::settings_changed(cx);
+        });
+    })
+    .detach();
 }
 
 /// Gives the Dock a codelens icon. A plain binary (Homebrew, `cargo install`)
