@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-10
+
 ### Added
 - Split diff: old and new side by side, next to the unified view. Switch with
   `S`, the Unified / Split control, or `diffEditor.renderSideBySide`.
@@ -62,7 +64,8 @@ First public release.
 - Linux (Wayland and X11, with its own title bar on GNOME), macOS, Windows.
 - Start screen with recent projects; bundled fonts.
 
-[Unreleased]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Siddhant-Kashyap/codelens/releases/tag/v0.1.0
