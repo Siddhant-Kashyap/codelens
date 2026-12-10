@@ -15,6 +15,7 @@ use gpui_platform::application;
 use workspace::Workspace;
 
 fn main() {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     #[cfg(feature = "snapshot")]
     {
         let args: Vec<String> = std::env::args().skip(1).collect();
@@ -40,6 +41,15 @@ fn main() {
     };
 
     application().run(move |cx: &mut App| {
+        // GPUI silently falls back to headless (invisible) mode when it can't
+        // reach a display server. A viewer with no window is useless: fail loudly.
+        if cx.displays().is_empty() {
+            eprintln!(
+                "codelens: no display found. Run it from a desktop session \
+                 (WAYLAND_DISPLAY or DISPLAY must be set)."
+            );
+            std::process::exit(1);
+        }
         workspace::bind_keys(cx);
         let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
         let window = cx.open_window(
@@ -53,6 +63,7 @@ fn main() {
                 ..Default::default()
             },
             move |window, cx| {
+                log::info!("building root view");
                 let view = cx.new(|cx| Workspace::new(path, cx));
                 let (title, focus) = {
                     let ws = view.read(cx);
@@ -63,7 +74,11 @@ fn main() {
                 view
             },
         );
-        window.detach_and_log_err(cx);
+        cx.spawn(async move |_| match window.await {
+            Ok(_) => log::info!("window opened"),
+            Err(err) => log::error!("failed to open window: {err:#}"),
+        })
+        .detach();
         cx.activate(true);
     });
 }
