@@ -1,11 +1,10 @@
-//! AI summaries from the locally installed `claude` CLI: no API key, it uses
-//! the agent you already run. Results are cached on disk by content, so a
+//! AI summaries from an AI command-line tool you already have installed
+//! (Claude Code, Codex, Gemini CLI, ...; see `ai.rs`): no API key of ours. Results are cached on disk by content, so a
 //! file is only summarized again when it changes.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+
+use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -17,6 +16,9 @@ pub struct Summary {
     /// What the highlighted changes do (empty if none).
     #[serde(default)]
     pub change: String,
+    /// Where the file's data comes from and goes: "a → b → c".
+    #[serde(default)]
+    pub flow: String,
     #[serde(default)]
     pub sections: Vec<Section>,
 }
@@ -26,6 +28,12 @@ pub struct Section {
     /// 1-based line number where the block starts.
     pub line: u32,
     pub summary: String,
+    /// The identifier the block defines, for finding where it is used.
+    #[serde(default)]
+    pub name: String,
+    /// What goes in and comes out: "path, baseline → Doc".
+    #[serde(default)]
+    pub io: String,
 }
 
 /// One line of the file as the model sees it.
@@ -56,12 +64,16 @@ pub fn prompt(rel: &Path, language: &str, lines: &[Line]) -> String {
          File: {path} ({language}). Each line is `<mark><line number> | <code>`; \
          mark `+` means the line was just added or changed{changed_note}.\n\n\
          Reply with ONLY a JSON object, no prose, no code fences:\n\
-         {{\"overview\": \"1-2 sentences: what this file is for\",\n \
-         \"change\": \"1-2 sentences: what the + lines change and why it matters, or empty\",\n \
-         \"sections\": [{{\"line\": <first line number of the block>, \"summary\": \"one plain sentence, max 22 words\"}}]}}\n\n\
+         {{\"overview\": \"one sentence, max 20 words: what this file is for\",\n \
+         \"change\": \"one sentence, max 20 words: what the + lines change, or empty\",\n \
+         \"flow\": \"how data moves through the file as `source → what happens → destination`, max 14 words, or empty\",\n \
+         \"sections\": [{{\"line\": <first line number of the block>, \
+         \"name\": \"the identifier it defines, exactly as in the code, or empty\", \
+         \"summary\": \"what it does, max 14 words\", \
+         \"io\": \"`inputs → output or effect`, max 10 words, or empty\"}}]}}\n\n\
          Make one section per top-level function, class, React component, hook, route \
-         handler, or other major block, in order (at most 30). Explain intent and behavior, \
-         not syntax. Do not use tools.\n\n{body}",
+         handler, or other major block, in order (at most 30). Be terse: plain words, no \
+         filler, no restating the name. Explain intent, not syntax. Do not use tools.\n\n{body}",
         path = rel.display(),
         changed_note = if any_changed {
             ""
@@ -85,68 +97,43 @@ pub fn cached(prompt: &str) -> Option<Summary> {
     serde_json::from_str(&text).ok()
 }
 
-/// Runs `claude -p` (blocking). Call from a background thread.
+/// Asks the configured AI tool (blocking). Call from a background thread.
 pub fn summarize(prompt: &str) -> Result<Summary> {
     if let Some(hit) = cached(prompt) {
         return Ok(hit);
     }
-    // Run outside the project so its hooks and settings (including our own
-    // turn-tracking hooks) don't fire for this side request.
-    let workdir = std::env::temp_dir().join("codelens-claude");
-    std::fs::create_dir_all(&workdir)?;
-    let claude = crate::paths::find_program("claude").context(
-        "Claude Code is not installed (no `claude` found). Install it, sign in with `claude`, then retry.",
-    )?;
-    let mut child = Command::new(claude)
-        .args([
-            "-p",
-            "--output-format",
-            "json",
-            "--no-session-persistence",
-            "--disallowedTools",
-            "Bash,Edit,Write,MultiEdit,Read,Glob,Grep,WebFetch,WebSearch,Task,NotebookEdit",
-        ])
-        .current_dir(&workdir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("could not run `claude`")?;
-    child.stdin.take().unwrap().write_all(prompt.as_bytes())?;
-
-    let started = Instant::now();
-    loop {
-        if child.try_wait()?.is_some() {
-            break;
-        }
-        if started.elapsed() > TIMEOUT {
-            let _ = child.kill();
-            bail!("claude did not answer within {} s", TIMEOUT.as_secs());
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    let output = child.wait_with_output()?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    if !output.status.success() {
-        // `claude -p --output-format json` reports most failures (including
-        // "Not logged in") as JSON on stdout, with nothing on stderr.
-        if let Err(err) = parse_response(&stdout)
-            && serde_json::from_str::<serde_json::Value>(stdout.trim()).is_ok()
-        {
-            return Err(err);
-        }
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        bail!(
-            "claude failed: {}",
-            stderr.trim().lines().last().unwrap_or("unknown error")
-        );
-    }
-    let summary = parse_response(&stdout)?;
+    let tool = crate::ai::resolve(&crate::settings::get().ai_command)?;
+    let stdout = crate::ai::run(&tool, prompt, TIMEOUT)?;
+    let summary = match tool.reply {
+        crate::ai::Reply::ClaudeJson => parse_response(&stdout)?,
+        crate::ai::Reply::Text => extract(&stdout)
+            .with_context(|| format!("{}'s reply was not the expected JSON", tool.name))?,
+    };
     if let Some(path) = cache_path(prompt) {
         let _ = std::fs::create_dir_all(path.parent().unwrap());
         let _ = std::fs::write(path, serde_json::to_string(&summary)?);
     }
     Ok(summary)
+}
+
+/// The summary JSON object in a reply, ignoring code fences, prose and any
+/// log lines around it.
+pub fn extract(reply: &str) -> Option<Summary> {
+    let starts: Vec<usize> = reply.match_indices('{').map(|(i, _)| i).take(200).collect();
+    let ends: Vec<usize> = reply.match_indices('}').map(|(i, _)| i).collect();
+    for &a in &starts {
+        for &b in ends.iter().rev().take(200) {
+            if b <= a {
+                break;
+            }
+            if let Ok(summary) = serde_json::from_str::<Summary>(&reply[a..=b])
+                && !summary.overview.is_empty()
+            {
+                return Some(summary);
+            }
+        }
+    }
+    None
 }
 
 /// `claude -p --output-format json` wraps the reply in `{"result": "..."}`.
@@ -169,10 +156,7 @@ pub fn parse_response(stdout: &str) -> Result<Summary> {
     let reply = outer["result"]
         .as_str()
         .context("claude returned no result")?;
-    // Tolerate code fences or stray prose around the JSON object.
-    let start = reply.find('{').context("no JSON in claude's reply")?;
-    let end = reply.rfind('}').context("no JSON in claude's reply")?;
-    serde_json::from_str(&reply[start..=end]).context("claude's reply was not the expected JSON")
+    extract(reply).context("claude's reply was not the expected JSON")
 }
 
 #[cfg(test)]
@@ -201,9 +185,18 @@ mod tests {
             s.sections,
             vec![Section {
                 line: 3,
-                summary: "Toggles a task.".into()
+                summary: "Toggles a task.".into(),
+                name: String::new(),
+                io: String::new(),
             }]
         );
+    }
+
+    #[test]
+    fn extracts_json_from_noisy_text() {
+        let out = "codex v1 {session}\nHere you go:\n```json\n{\"overview\":\"Parses args.\",\"sections\":[]}\n```\ntokens used: {12}\n";
+        assert_eq!(extract(out).unwrap().overview, "Parses args.");
+        assert!(extract("no json here").is_none());
     }
 
     #[test]
@@ -234,4 +227,34 @@ mod tests {
         let p = prompt(Path::new("x.ts"), "TypeScript", &lines);
         assert!(p.contains("     1 | a\n+    2 | b\n"));
     }
+}
+
+/// Real run against an installed AI tool: `CODELENS_AI=codex cargo test
+/// live_explain -- --ignored --nocapture`.
+#[cfg(test)]
+#[test]
+#[ignore]
+fn live_explain() {
+    let tool = crate::ai::resolve(&std::env::var("CODELENS_AI").unwrap_or_default()).unwrap();
+    let text = std::fs::read_to_string("src/jsonc.rs").unwrap();
+    let lines: Vec<Line> = text
+        .lines()
+        .enumerate()
+        .map(|(i, t)| Line {
+            number: i as u32 + 1,
+            text: t,
+            changed: false,
+        })
+        .collect();
+    let p = prompt(Path::new("src/jsonc.rs"), "Rust", &lines);
+    let out = crate::ai::run(&tool, &p, TIMEOUT).unwrap();
+    let s = match tool.reply {
+        crate::ai::Reply::ClaudeJson => parse_response(&out).unwrap(),
+        crate::ai::Reply::Text => extract(&out).unwrap(),
+    };
+    println!(
+        "{}\n{}",
+        tool.name,
+        serde_json::to_string_pretty(&s).unwrap()
+    );
 }

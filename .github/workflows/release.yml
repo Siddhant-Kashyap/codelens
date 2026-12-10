@@ -9,7 +9,29 @@ permissions:
   contents: write
 
 jobs:
+  # The tag must name the version in Cargo.toml and sit on master: a tag on
+  # the wrong commit stops here, before anything is built or published.
+  check:
+    name: Tag matches the code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "::error::Tag $GITHUB_REF_NAME is not on master"
+            exit 1
+          fi
+          grep -q "^## \[$version\]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no [$version] section"; exit 1; }
+
   linux:
+    needs: check
     name: Linux ${{ matrix.arch }}
     strategy:
       matrix:
@@ -53,6 +75,7 @@ jobs:
             *.rpm
 
   macos:
+    needs: check
     name: macOS (universal)
     runs-on: macos-latest
     steps:
@@ -95,6 +118,7 @@ jobs:
             codelens-*.tar.gz
 
   windows:
+    needs: check
     name: Windows x86_64
     runs-on: windows-latest
     steps:

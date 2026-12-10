@@ -1,5 +1,14 @@
-//! Agent integration through Claude Code hooks. No API calls: the running
-//! agent tells codelens what it is doing.
+//! Agent turns: which edits belong to the AI's latest round of work.
+//!
+//! Three sources, for any terminal AI:
+//!
+//! * Claude Code hooks (`codelens install-hooks`): exact turns plus the
+//!   agent's explanation for each edit (below).
+//! * `codelens turn start|end`: for any tool with its own hooks, such as
+//!   Codex's `notify`.
+//! * Automatic: with no hooks, a burst of edits after a quiet spell is a
+//!   turn. codelens keeps a "rest" snapshot of the last quiet state and shows
+//!   the changes since it.
 //!
 //! `codelens hook` is registered for three hook events and reads the hook's
 //! JSON from stdin:
@@ -31,7 +40,25 @@ pub struct Turn {
     pub prompt: String,
     pub started: u64,
     pub ended: Option<u64>,
+    /// "hook" (Claude Code), "cli" (`codelens turn`) or "auto".
+    #[serde(default = "hook_source")]
+    pub source: String,
+    /// Auto turns: when the working tree last changed, and its tree id then.
+    #[serde(default)]
+    pub activity: u64,
+    #[serde(default)]
+    pub tree: String,
 }
+
+fn hook_source() -> String {
+    "hook".into()
+}
+
+/// An automatic turn ends after this long without edits.
+pub const QUIET_SECS: u64 = 45;
+
+const TURN_REF: &str = "refs/codelens/turn";
+const REST_REF: &str = "refs/codelens/rest";
 
 impl Turn {
     pub fn is_running(&self) -> bool {
@@ -103,15 +130,7 @@ fn handle(repo: &Repo, event: &Value) -> Result<()> {
     fs::create_dir_all(&dir)?;
     match event["hook_event_name"].as_str().unwrap_or("") {
         "UserPromptSubmit" => {
-            let commit = repo.snapshot("codelens: turn start")?;
-            let turn = Turn {
-                commit: commit.to_string(),
-                prompt: event["prompt"].as_str().unwrap_or("").trim().to_owned(),
-                started: now(),
-                ended: None,
-            };
-            write_atomic(&dir.join("turn.json"), &serde_json::to_vec_pretty(&turn)?)?;
-            write_atomic(&dir.join("edits.jsonl"), b"")?;
+            start_turn(repo, event["prompt"].as_str().unwrap_or(""), "hook")?;
         }
         "PostToolUse" => {
             let tool = event["tool_name"].as_str().unwrap_or("");
@@ -153,15 +172,122 @@ fn handle(repo: &Repo, event: &Value) -> Result<()> {
                 .open(dir.join("edits.jsonl"))?;
             writeln!(f, "{}", serde_json::to_string(&note)?)?;
         }
-        "Stop" => {
-            if let Some(mut turn) = read_turn(repo.git_dir()) {
-                turn.ended = Some(now());
-                write_atomic(&dir.join("turn.json"), &serde_json::to_vec_pretty(&turn)?)?;
-            }
-        }
+        "Stop" => end_turn(repo)?,
         _ => {}
     }
     Ok(())
+}
+
+/// Starts a turn now: snapshots the working tree as its baseline.
+pub fn start_turn(repo: &Repo, prompt: &str, source: &str) -> Result<()> {
+    let dir = state_dir(repo.git_dir());
+    fs::create_dir_all(&dir)?;
+    let commit = repo.snapshot("codelens: turn start")?;
+    let turn = Turn {
+        commit: commit.to_string(),
+        prompt: prompt.trim().to_owned(),
+        started: now(),
+        ended: None,
+        source: source.into(),
+        activity: now(),
+        tree: String::new(),
+    };
+    write_turn(repo, &turn)?;
+    write_atomic(&dir.join("edits.jsonl"), b"")?;
+    Ok(())
+}
+
+/// Ends the running turn and records the working tree as the new resting
+/// state, the baseline for the next automatic turn.
+pub fn end_turn(repo: &Repo) -> Result<()> {
+    if let Some(mut turn) = read_turn(repo.git_dir())
+        && turn.is_running()
+    {
+        turn.ended = Some(now());
+        write_turn(repo, &turn)?;
+    }
+    repo.snapshot_as(REST_REF, "codelens: rest")?;
+    Ok(())
+}
+
+fn write_turn(repo: &Repo, turn: &Turn) -> Result<()> {
+    let dir = state_dir(repo.git_dir());
+    fs::create_dir_all(&dir)?;
+    write_atomic(&dir.join("turn.json"), &serde_json::to_vec_pretty(turn)?)
+}
+
+fn rest(repo: &Repo) -> Option<git2::Oid> {
+    repo.ref_target(REST_REF)
+}
+
+/// Automatic turns, for agents without hooks. Call when files change and
+/// now and then: starts a turn when the tree leaves its resting state and
+/// ends it after [`QUIET_SECS`] without edits. Returns whether the turn
+/// changed.
+pub fn track(repo: &Repo) -> Result<bool> {
+    let turn = read_turn(repo.git_dir());
+    // Hook and CLI turns are exact: leave a running one alone.
+    if turn
+        .as_ref()
+        .is_some_and(|t| t.is_running() && t.source != "auto")
+    {
+        return Ok(false);
+    }
+    let Some(rest) = rest(repo) else {
+        // First look at this repository: its current state is the rest.
+        repo.snapshot_as(REST_REF, "codelens: rest")?;
+        return Ok(false);
+    };
+    let tree = repo.worktree_tree()?;
+    let now = now();
+    match turn {
+        Some(mut t) if t.is_running() => {
+            if t.tree != tree.to_string() {
+                t.tree = tree.to_string();
+                t.activity = now;
+                write_turn(repo, &t)?;
+                return Ok(false);
+            }
+            if now.saturating_sub(t.activity) >= QUIET_SECS {
+                end_turn(repo)?;
+                return Ok(true);
+            }
+            Ok(false)
+        }
+        _ => {
+            if repo.commit_tree(rest) == Some(tree) {
+                return Ok(false);
+            }
+            // Files moved away from the rest state: a new turn began there.
+            repo.pin(TURN_REF, rest)?;
+            let turn = Turn {
+                commit: rest.to_string(),
+                prompt: String::new(),
+                started: now,
+                ended: None,
+                source: "auto".into(),
+                activity: now,
+                tree: tree.to_string(),
+            };
+            write_turn(repo, &turn)?;
+            write_atomic(&state_dir(repo.git_dir()).join("edits.jsonl"), b"")?;
+            Ok(true)
+        }
+    }
+}
+
+/// `codelens turn start [PROMPT]` / `codelens turn end`, run in the project.
+/// Extra arguments (Codex's `notify` appends a JSON payload) are ignored.
+pub fn run_turn_command(args: &[String]) -> Result<()> {
+    let repo = Repo::discover(&std::env::current_dir()?)?;
+    match args.first().map(String::as_str) {
+        Some("start") => {
+            let prompt = args.get(1).filter(|a| !a.trim_start().starts_with('{'));
+            start_turn(&repo, prompt.map_or("", |p| p.as_str()), "cli")
+        }
+        Some("end") => end_turn(&repo),
+        _ => anyhow::bail!("usage: codelens turn start [PROMPT] | codelens turn end"),
+    }
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -354,6 +480,61 @@ mod tests {
         )
         .unwrap();
         assert!(read_edits(repo.git_dir()).is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn auto_turns_follow_bursts_of_edits() {
+        let dir = temp_repo("autoturn");
+        fs::write(dir.join("a.txt"), "1\n").unwrap();
+        let repo = Repo::discover(&dir).unwrap();
+
+        // The first look records the resting state; nothing has happened.
+        assert!(!track(&repo).unwrap());
+        assert!(read_turn(repo.git_dir()).is_none());
+
+        // An edit starts a turn based on that state.
+        fs::write(dir.join("a.txt"), "2\n").unwrap();
+        assert!(track(&repo).unwrap());
+        let turn = read_turn(repo.git_dir()).unwrap();
+        assert!(turn.is_running() && turn.source == "auto");
+        let changed = repo
+            .changes_since(crate::git::Baseline::Snapshot(
+                git2::Oid::from_str(&turn.commit).unwrap(),
+            ))
+            .unwrap();
+        assert_eq!(changed.len(), 1);
+
+        // Still busy: no change. Quiet for long enough: the turn ends.
+        assert!(!track(&repo).unwrap());
+        let mut t = read_turn(repo.git_dir()).unwrap();
+        t.activity -= QUIET_SECS;
+        write_turn(&repo, &t).unwrap();
+        assert!(track(&repo).unwrap());
+        let ended = read_turn(repo.git_dir()).unwrap();
+        assert!(!ended.is_running());
+        // The finished turn still shows its edits.
+        assert_eq!(ended.commit, turn.commit);
+
+        // The next edit starts a fresh turn from the new rest.
+        fs::write(dir.join("b.txt"), "x\n").unwrap();
+        assert!(track(&repo).unwrap());
+        let next = read_turn(repo.git_dir()).unwrap();
+        assert_ne!(next.commit, turn.commit);
+        let changed = repo
+            .changes_since(crate::git::Baseline::Snapshot(
+                git2::Oid::from_str(&next.commit).unwrap(),
+            ))
+            .unwrap();
+        assert_eq!(changed.len(), 1, "only b.txt is new this turn");
+
+        // A CLI turn is left alone by automatic tracking.
+        start_turn(&repo, "do it", "cli").unwrap();
+        fs::write(dir.join("c.txt"), "y\n").unwrap();
+        assert!(!track(&repo).unwrap());
+        assert_eq!(read_turn(repo.git_dir()).unwrap().prompt, "do it");
+        end_turn(&repo).unwrap();
+        assert!(!read_turn(repo.git_dir()).unwrap().is_running());
         fs::remove_dir_all(&dir).unwrap();
     }
 

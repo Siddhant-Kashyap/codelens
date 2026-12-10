@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-10
+
+### Added
+- Works with any terminal AI. Explain uses Claude Code, Codex, Gemini CLI,
+  Cursor Agent, opencode, Qwen Code or any command (`codelens.ai.command`).
+- Turns without hooks: a burst of edits after a quiet spell is a turn
+  (`codelens.turns.auto`). `codelens turn start|end` for tools with hooks,
+  such as Codex's `notify`.
+- Explain cards show, briefly, the data flow of the file, what goes in and
+  out of each block, and where each block is used in the project.
+
 ## [0.2.0] - 2026-12-10
 
 ### Added
@@ -64,7 +75,8 @@ First public release.
 - Linux (Wayland and X11, with its own title bar on GNOME), macOS, Windows.
 - Start screen with recent projects; bundled fonts.
 
-[Unreleased]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.1.0...v0.1.1

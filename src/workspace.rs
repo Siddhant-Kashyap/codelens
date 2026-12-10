@@ -211,6 +211,8 @@ struct OpenFile {
     markdown: Option<std::rc::Rc<markdown_view::Preview>>,
     /// Who changed each line; loaded on the first click on a line.
     blame: Option<std::sync::Arc<crate::git::FileBlame>>,
+    /// Where the explained blocks are used in the project, by name.
+    usages: Option<HashMap<String, Vec<crate::usages::Usage>>>,
 }
 
 /// Result of loading a file on a background thread.
@@ -250,6 +252,8 @@ pub struct Workspace {
     load_task: Option<Task<()>>,
     refresh_task: Option<Task<()>>,
     watch_task: Option<Task<()>>,
+    /// Ends automatic turns once files go quiet.
+    turn_tick: Option<Task<()>>,
     explain_task: Option<Task<()>>,
     _watcher: Option<notify::RecommendedWatcher>,
     picker: Option<theme_picker::ThemePicker>,
@@ -261,6 +265,7 @@ pub struct Workspace {
     /// The clicked line (row index), whose blame is shown after it.
     blame_row: Option<usize>,
     blame_task: Option<Task<()>>,
+    usages_task: Option<Task<()>>,
     /// Show Markdown files rendered.
     preview: bool,
     md_scroll: gpui::ScrollHandle,
@@ -311,6 +316,7 @@ impl Workspace {
             load_task: None,
             refresh_task: None,
             watch_task: None,
+            turn_tick: None,
             explain_task: None,
             _watcher: None,
             picker: None,
@@ -319,6 +325,7 @@ impl Workspace {
             tab_rows: HashMap::new(),
             blame_row: None,
             blame_task: None,
+            usages_task: None,
             preview: true,
             md_scroll: gpui::ScrollHandle::new(),
             settings_seen: crate::settings::get(),
@@ -344,6 +351,7 @@ impl Workspace {
         };
         this.refresh(cx);
         this.start_watcher(cx);
+        this.start_turn_tick(cx);
         this
     }
 
@@ -486,6 +494,38 @@ impl Workspace {
         }
     }
 
+    /// Finds where the explained blocks are used, in the background.
+    fn request_usages(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = &self.open else { return };
+        let Some(summary) = &open.summary else { return };
+        if open.usages.is_some() {
+            return;
+        }
+        let names: Vec<(String, u32)> = summary
+            .sections
+            .iter()
+            .filter(|s| !s.name.is_empty())
+            .map(|s| (s.name.clone(), s.line))
+            .collect();
+        let (root, rel) = (self.root.clone(), open.rel.clone());
+        let exclude = crate::settings::get().files_exclude.clone();
+        self.usages_task = Some(cx.spawn(async move |this, cx| {
+            let rel_bg = rel.clone();
+            let found = cx
+                .background_executor()
+                .spawn(async move { crate::usages::find(&root, &exclude, &rel_bg, &names) })
+                .await;
+            this.update(cx, |this, cx| {
+                if let Some(open) = this.open.as_mut().filter(|o| o.rel == rel) {
+                    open.usages = Some(found);
+                    this.rebuild_cards();
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
     /// Loads blame for the open file in the background.
     fn request_blame(&mut self, cx: &mut Context<Self>) {
         let Some(open) = &self.open else { return };
@@ -565,6 +605,8 @@ impl Workspace {
             })
             .unwrap_or_default();
         let collapsed = previous.map_or(is_generated(&rel) && doc.is_changed(), |o| o.collapsed);
+        // Where blocks are used changes rarely: keep it while the file is edited.
+        let usages = previous.and_then(|o| o.usages.clone());
         // Keep a summary across reloads while it still applies.
         let summary = summary.or_else(|| {
             previous
@@ -593,8 +635,10 @@ impl Workspace {
             summary,
             markdown,
             blame: None,
+            usages,
         });
         self.rebuild_cards();
+        self.request_usages(cx);
         self.rerun_search();
         if keep_position && self.blame_row.is_some() {
             // The file changed on disk: blame it again.
@@ -638,11 +682,19 @@ impl Workspace {
         let Some(open) = &mut self.open else { return };
         let mut cards = Vec::new();
         if let Some(summary) = &open.summary {
-            let mut text = summary.overview.clone();
-            if !summary.change.is_empty() && open.doc.is_changed() {
-                text = format!("{text}  Change: {}", summary.change);
+            let mut details = Vec::new();
+            if !summary.flow.is_empty() {
+                details.push(format!("Flow: {}", summary.flow.trim_matches('`')));
             }
-            cards.push(Card::new(0, CardKind::Overview, &text));
+            if !summary.change.is_empty() && open.doc.is_changed() {
+                details.push(format!("Change: {}", summary.change));
+            }
+            cards.push(Card::with_details(
+                0,
+                CardKind::Overview,
+                &summary.overview,
+                &details,
+            ));
             for section in &summary.sections {
                 if let Some(row) = open
                     .doc
@@ -650,7 +702,27 @@ impl Workspace {
                     .iter()
                     .position(|r| r.new_no == Some(section.line))
                 {
-                    cards.push(Card::new(row, CardKind::Summary, &section.summary));
+                    let mut details = Vec::new();
+                    if !section.io.is_empty() {
+                        details.push(section.io.trim_matches('`').to_string());
+                    }
+                    let used =
+                        open.usages
+                            .as_ref()
+                            .and_then(|u| u.get(&section.name))
+                            .map(|hits| {
+                                crate::usages::describe(hits, &open.rel).map_or_else(
+                                    || "Not used elsewhere".to_string(),
+                                    |d| format!("Used in {d}"),
+                                )
+                            });
+                    details.extend(used);
+                    cards.push(Card::with_details(
+                        row,
+                        CardKind::Summary,
+                        &section.summary,
+                        &details,
+                    ));
                 }
             }
         }
@@ -715,6 +787,36 @@ impl Workspace {
             .as_ref()
             .map(|t| t.visible(&self.expanded))
             .unwrap_or_default();
+    }
+
+    /// Checks now and then whether an automatic turn has gone quiet.
+    fn start_turn_tick(&mut self, cx: &mut Context<Self>) {
+        if !self.is_repo {
+            return;
+        }
+        let root = self.root.clone();
+        self.turn_tick = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(10))
+                    .await;
+                if !crate::settings::get().auto_turns {
+                    continue;
+                }
+                let root = root.clone();
+                let changed = cx
+                    .background_executor()
+                    .spawn(async move {
+                        Repo::discover(&root)
+                            .ok()
+                            .is_some_and(|r| agent::track(&r).unwrap_or(false))
+                    })
+                    .await;
+                if changed && this.update(cx, |this, cx| this.refresh(cx)).is_err() {
+                    break;
+                }
+            }
+        }));
     }
 
     fn start_watcher(&mut self, cx: &mut Context<Self>) {
@@ -1288,7 +1390,9 @@ impl Workspace {
                         this.explaining = Explaining::Idle;
                         if let Some(open) = this.open.as_mut().filter(|o| o.rel == rel) {
                             open.summary = Some(summary);
+                            open.usages = None;
                             this.rebuild_cards();
+                            this.request_usages(cx);
                         }
                     }
                     Err(err) => this.explaining = Explaining::Failed(format!("{err:#}")),
@@ -1320,6 +1424,9 @@ fn scan(root: &Path, is_repo: bool, since: Since) -> Scan {
             edits: Vec::new(),
         };
     };
+    if crate::settings::get().auto_turns {
+        let _ = agent::track(&repo);
+    }
     let turn = agent::read_turn(repo.git_dir());
     let edits = agent::read_edits(repo.git_dir());
     let baseline = match (since, &turn) {

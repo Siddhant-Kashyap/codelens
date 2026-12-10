@@ -84,12 +84,17 @@ codelens install-hooks ~/my/project   # optional: record Claude Code turns (belo
   modified (blue) and deleted (red) lines. Switching keeps your reading position.
   Changed words inside modified lines are highlighted.
 - **Live:** watches the repo and refreshes as the agent writes files.
-- **Agent turns** (with Claude Code hooks, below): the sidebar shows the prompt the
-  agent is working on and switches between *This turn* (only what changed since that
-  prompt) and *Since commit*. Each edit carries the agent's own explanation as an
-  **AGENT** card above the code it wrote.
-- **Explain** (`E`): asks your local `claude` CLI (no API key) for a summary of the
-  file and of each block, shown as **AI** cards in the code. Results are cached in
+- **Agent turns**, with any terminal AI: the sidebar switches between *This turn*
+  (only the latest round of edits) and *Since commit*. With no setup, a burst of
+  edits after a quiet spell counts as a turn. With Claude Code hooks (below) turns
+  are exact, the sidebar shows the prompt, and each edit carries the agent's own
+  explanation as an **AGENT** card above the code it wrote. Other tools can mark
+  turns with `codelens turn start` / `codelens turn end`.
+- **Explain** (`E`): asks the AI command-line tool you already use (Claude Code,
+  Codex, Gemini CLI, Cursor Agent, opencode, Qwen Code, or any command; no API key)
+  for a short summary of the file and of each block, shown as **AI** cards in the
+  code. Each card says what the block does, what goes in and comes out, and where
+  it is used in the project (found by search, not guessed). Results are cached in
   the platform cache folder (`~/.cache/codelens`, `~/Library/Caches/codelens`,
   `%LOCALAPPDATA%\codelens`), so reopening unchanged code is instant.
 - Select with the mouse (double-click word, triple-click line), `Ctrl+C` to copy;
@@ -109,6 +114,16 @@ Adds `UserPromptSubmit`, `PostToolUse` (edits) and `Stop` hooks to the project's
 `.claude/settings.local.json` (git-excluded, existing settings kept). Each prompt
 snapshots the working tree to `refs/codelens/turn` without touching your index or
 branches; state lives in `.git/codelens/`. The hook never fails the agent.
+
+### Other AI tools
+
+Without hooks, codelens detects turns by itself while it is open. To mark turns
+exactly, have your tool run `codelens turn start` when it begins and
+`codelens turn end` when it finishes. For Codex, in `~/.codex/config.toml`:
+
+```toml
+notify = ["codelens", "turn", "end"]
+```
 
 ## Keys
 
@@ -176,6 +191,9 @@ you can copy settings across; edits to the file apply as soon as you save.
 | `editor.lineNumbers` | `"on"` | `"on"` or `"off"` |
 | `codelens.defaultView` | `"diff"` | `"diff"` or `"full"` |
 | `files.exclude` | `{}` | Glob patterns to hide from the file tree, e.g. `{ "**/dist": true }` |
+| `diffEditor.renderSideBySide` | `false` | Split (side-by-side) diff instead of unified |
+| `codelens.ai.command` | `""` | AI tool for Explain: empty for the first installed, a name (`claude`, `codex`, `gemini`, `cursor-agent`, `opencode`, `qwen`), or any command reading the prompt on stdin (`{prompt}` passes it as an argument) |
+| `codelens.turns.auto` | `true` | Detect turns from bursts of edits when no hooks are set up |
 
 The file is at `~/.config/codelens/settings.json` on Linux,
 `~/Library/Application Support/codelens/settings.json` on macOS and
@@ -190,7 +208,9 @@ The file is at `~/.config/codelens/settings.json` on Linux,
 | `src/highlight.rs` | Merges syntax colors with diff/search/selection highlights |
 | `src/git.rs` | Status, baselines, turn snapshots (libgit2) |
 | `src/agent.rs` | Claude Code hook handler, turn and edit log, hook installer |
-| `src/summarize.rs` | AI summaries via the local `claude` CLI, with cache |
+| `src/summarize.rs` | Explain: prompt, reply parsing, cache |
+| `src/ai.rs` | Running AI command-line tools (Claude Code, Codex, Gemini CLI, …) |
+| `src/usages.rs` | Where explained functions are used across the project |
 | `src/tree.rs` | File tree |
 | `src/workspace.rs` | Window state: navigation, selection, search, watching |
 | `src/workspace/ui.rs` | Rendering |
@@ -208,6 +228,15 @@ The file is at `~/.config/codelens/settings.json` on Linux,
 Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md)
 for building, testing and the headless screenshot tool, and please follow the
 [Code of Conduct](CODE_OF_CONDUCT.md).
+
+### Releasing
+
+Work lands on `dev`; `master` is what's released. Bump the version in
+`Cargo.toml` and `CHANGELOG.md` on `dev`, merge `dev` into `master` with a pull
+request, then run `scripts/release.sh X.Y.Z`. The script tags `master` only if
+it carries that version and CI passed on it; the release build refuses any tag
+that doesn't match `Cargo.toml`. Homebrew and Scoop pick up the new release
+within the hour.
 
 ## Roadmap
 

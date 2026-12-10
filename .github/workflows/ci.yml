@@ -5,9 +5,15 @@ on:
     branches: [master, dev]
   pull_request:
 
+# Each commit is tested once. A pull request from a branch of this repository
+# is already tested by the push run of the same commit, so its pull_request
+# jobs are skipped (under a different name, so they never stand in for the
+# required checks). Pull requests from forks run normally.
+
 jobs:
   lint:
-    name: Format and lints
+    name: Format and lints${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && ' (on push)' || '' }}
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -25,7 +31,8 @@ jobs:
         run: cargo tree --locked --target aarch64-apple-darwin -e features -i zed-font-kit | grep -q 'gpui_platform feature "font-kit"'
 
   test:
-    name: Test (${{ matrix.os }})
+    name: Test (${{ matrix.os }})${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && ' (on push)' || '' }}
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     strategy:
       fail-fast: false
       matrix:
