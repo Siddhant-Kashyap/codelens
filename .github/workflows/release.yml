@@ -41,7 +41,7 @@ jobs:
           cp packaging/codelens.svg $name/share/icons/hicolor/scalable/apps/
           cp README.md $name/
           tar -czf $name.tar.gz $name
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-${{ matrix.arch }}
           path: |
@@ -82,7 +82,7 @@ jobs:
           mkdir -p codelens-${GITHUB_REF_NAME}-macos-universal/bin
           cp codelens codelens-${GITHUB_REF_NAME}-macos-universal/bin/
           tar -czf codelens-${GITHUB_REF_NAME}-macos-universal.tar.gz codelens-${GITHUB_REF_NAME}-macos-universal
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: |
@@ -102,7 +102,7 @@ jobs:
           New-Item -ItemType Directory $name | Out-Null
           Copy-Item target/release/codelens.exe, README.md $name
           Compress-Archive -Path $name -DestinationPath "$name.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: windows, path: "*.zip" }
 
   publish:
