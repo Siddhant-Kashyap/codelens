@@ -38,6 +38,8 @@ actions!(
         ShowFiles,
         ScrollUp,
         ScrollDown,
+        ScrollLeft,
+        ScrollRight,
         PageUp,
         PageDown,
         ScrollTop,
@@ -104,6 +106,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("k", ScrollUp, VIEW),
         KeyBinding::new("down", ScrollDown, VIEW),
         KeyBinding::new("j", ScrollDown, VIEW),
+        KeyBinding::new("left", ScrollLeft, VIEW),
+        KeyBinding::new("h", ScrollLeft, VIEW),
+        KeyBinding::new("right", ScrollRight, VIEW),
+        KeyBinding::new("l", ScrollRight, VIEW),
         KeyBinding::new("pageup", PageUp, VIEW),
         KeyBinding::new("shift-space", PageUp, VIEW),
         KeyBinding::new("pagedown", PageDown, VIEW),
@@ -211,6 +217,10 @@ struct OpenFile {
     kind: Option<ChangeKind>,
     doc: Doc,
     items: Vec<Item>,
+    /// The item with the longest line, and its length in characters: they
+    /// set how far the list scrolls sideways.
+    widest: usize,
+    widest_len: usize,
     revealed: Vec<bool>,
     /// Generated file (e.g. a lockfile) shown as a summary until expanded.
     collapsed: bool,
@@ -280,6 +290,10 @@ pub struct Workspace {
     tab_rows: HashMap<PathBuf, usize>,
     /// The clicked line (row index), whose blame is shown after it.
     blame_row: Option<usize>,
+    /// How far both halves of the split view are scrolled sideways.
+    split_x: f32,
+    /// Width of one character of the code font, measured each frame.
+    char_w: f32,
     blame_task: Option<Task<()>>,
     usages_task: Option<Task<()>>,
     /// Show Markdown files rendered.
@@ -344,6 +358,8 @@ impl Workspace {
             tabs: Vec::new(),
             tab_rows: HashMap::new(),
             blame_row: None,
+            split_x: 0.,
+            char_w: 8.,
             blame_task: None,
             usages_task: None,
             preview: true,
@@ -651,6 +667,7 @@ impl Workspace {
             .collect();
         if !keep_position {
             self.selection = None;
+            self.split_x = 0.;
         }
         let markdown = crate::markdown::is_markdown(&rel)
             .then(|| std::rc::Rc::new(markdown_view::Preview::new(&doc)));
@@ -659,6 +676,8 @@ impl Workspace {
             kind,
             doc,
             items: Vec::new(),
+            widest: 0,
+            widest_len: 0,
             revealed,
             collapsed,
             prompt,
@@ -784,6 +803,50 @@ impl Workspace {
             if split {
                 open.items = doc::split(std::mem::take(&mut open.items), &open.doc.rows);
             }
+            let rows = &open.doc.rows;
+            (open.widest, open.widest_len) = open
+                .items
+                .iter()
+                .enumerate()
+                .filter_map(|(ix, item)| match item {
+                    Item::Row(r) => Some((ix, rows.get(*r)?.text.chars().count())),
+                    _ => None,
+                })
+                .max_by_key(|&(_, len)| len)
+                .unwrap_or((0, 0));
+        }
+    }
+
+    /// Scrolls both halves of the split view sideways by `dx` pixels, no
+    /// further than the longest line needs.
+    pub(crate) fn note_char_width(&mut self, window: &Window) {
+        self.char_w = measure_char(window);
+    }
+
+    fn scroll_split_x(&mut self, dx: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = &self.open else { return };
+        let longest = open
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Pair { left, right } => Some([*left, *right]),
+                _ => None,
+            })
+            .flatten()
+            .flatten()
+            .filter_map(|r| open.doc.rows.get(r))
+            .map(|row| row.text.chars().count())
+            .max()
+            .unwrap_or(0);
+        let char_w = measure_char(window);
+        let view_w = f32::from(self.scroll.0.borrow().base_handle.bounds().size.width);
+        // Each half: (view - divider) / 2, less the gutter (number, bar, sign).
+        let half_text = ((view_w - 1.) / 2. - 50. - 3. - 22.).max(40.);
+        let max = (longest as f32 * char_w + 40. - half_text).max(0.);
+        let x = (self.split_x + dx).clamp(0., max);
+        if x != self.split_x {
+            self.split_x = x;
+            cx.notify();
         }
     }
 
@@ -1119,6 +1182,29 @@ impl Workspace {
     fn page_lines(&self) -> f32 {
         let height = f32::from(self.scroll.0.borrow().base_handle.bounds().size.height);
         (height / f32::from(theme::line_height()) - 2.).max(1.)
+    }
+
+    /// Sideways, for long lines: both halves together in split view.
+    fn scroll_x(&mut self, dx: f32, window: &mut Window, cx: &mut Context<Self>) {
+        if self.split_view() {
+            return self.scroll_split_x(dx, window, cx);
+        }
+        let state = self.scroll.0.borrow();
+        let handle = &state.base_handle;
+        let mut offset = handle.offset();
+        let max = f32::from(handle.max_offset().x);
+        offset.x = px((f32::from(offset.x) - dx).clamp(-max, 0.));
+        handle.set_offset(offset);
+        drop(state);
+        cx.notify();
+    }
+
+    fn scroll_left(&mut self, _: &ScrollLeft, window: &mut Window, cx: &mut Context<Self>) {
+        self.scroll_x(-80., window, cx);
+    }
+
+    fn scroll_right(&mut self, _: &ScrollRight, window: &mut Window, cx: &mut Context<Self>) {
+        self.scroll_x(80., window, cx);
     }
 
     fn scroll_up(&mut self, _: &ScrollUp, _: &mut Window, cx: &mut Context<Self>) {
@@ -1623,6 +1709,14 @@ fn read_doc(root: &Path, rel: &Path, kind: Option<ChangeKind>, baseline: Baselin
         prompt,
         summary,
     }
+}
+
+/// Width of one character of the (monospace) code font.
+fn measure_char(window: &Window) -> f32 {
+    let font = gpui::font(theme::code_font());
+    let text = window.text_system();
+    text.advance(text.resolve_font(&font), theme::code_size(), 'm')
+        .map_or(f32::from(theme::code_size()) * 0.6, |s| f32::from(s.width))
 }
 
 /// The file's current lines, as the AI sees them.
