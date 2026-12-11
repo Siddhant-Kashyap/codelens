@@ -13,6 +13,19 @@ pub enum Baseline {
     Head,
     /// A snapshot commit taken when the agent's current turn began.
     Snapshot(Oid),
+    /// A pull request: `base` (where it branched off) against the commit
+    /// `head`, not the working copy.
+    Pr { base: Oid, head: Oid },
+}
+
+impl Baseline {
+    /// The commit shown as the new side, when it is not the working copy.
+    pub fn head_commit(self) -> Option<Oid> {
+        match self {
+            Baseline::Pr { head, .. } => Some(head),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,7 +97,14 @@ impl Repo {
     pub fn changes_since(&self, baseline: Baseline) -> Result<Vec<Change>> {
         match baseline {
             Baseline::Head => self.changes(),
-            Baseline::Snapshot(commit) => self.changes_since_snapshot(commit),
+            Baseline::Snapshot(commit) => {
+                let new = self.worktree_tree()?;
+                self.diff_trees(self.repo.find_commit(commit)?.tree_id(), new)
+            }
+            Baseline::Pr { base, head } => self.diff_trees(
+                self.repo.find_commit(base)?.tree_id(),
+                self.repo.find_commit(head)?.tree_id(),
+            ),
         }
     }
 
@@ -92,7 +112,9 @@ impl Repo {
     pub fn content_at(&self, baseline: Baseline, rel: &Path) -> Option<String> {
         let tree = match baseline {
             Baseline::Head => self.repo.head().ok()?.peel_to_tree().ok()?,
-            Baseline::Snapshot(commit) => self.repo.find_commit(commit).ok()?.tree().ok()?,
+            Baseline::Snapshot(commit) | Baseline::Pr { base: commit, .. } => {
+                self.repo.find_commit(commit).ok()?.tree().ok()?
+            }
         };
         let entry = tree.get_path(rel).ok()?;
         let blob = self.repo.find_blob(entry.id()).ok()?;
@@ -100,6 +122,52 @@ impl Repo {
             return None;
         }
         String::from_utf8(blob.content().to_vec()).ok()
+    }
+
+    /// Raw bytes of `rel` in a commit; `None` if the commit lacks it.
+    pub fn bytes_at(&self, commit: Oid, rel: &Path) -> Option<Vec<u8>> {
+        let tree = self.repo.find_commit(commit).ok()?.tree().ok()?;
+        let entry = tree.get_path(rel).ok()?;
+        Some(self.repo.find_blob(entry.id()).ok()?.content().to_vec())
+    }
+
+    /// Where a pull request branched off `base`: the commit GitHub diffs
+    /// against. For a PR already merged with a merge commit, the branch is
+    /// part of `base`, so look from the merge commit's first parent instead.
+    pub fn pr_base(&self, base: Oid, head: Oid, merge_commit: Option<Oid>) -> Result<Oid> {
+        let fork = self.repo.merge_base(base, head)?;
+        if fork != head {
+            return Ok(fork);
+        }
+        let merge = merge_commit.or_else(|| self.merge_of(base, head));
+        if let Some(merge) = merge
+            && let Ok(parent) = self.repo.find_commit(merge).and_then(|c| c.parent_id(0))
+            && let Ok(fork) = self.repo.merge_base(parent, head)
+        {
+            return Ok(fork);
+        }
+        Ok(fork)
+    }
+
+    /// The merge commit on `base`'s first-parent line that brought `head`
+    /// in, if any (looking back at most 5000 commits).
+    fn merge_of(&self, base: Oid, head: Oid) -> Option<Oid> {
+        let mut found = None;
+        let mut at = self.repo.find_commit(base).ok()?;
+        for _ in 0..5000 {
+            let first = at.parent(0).ok()?;
+            let contains =
+                |c: Oid| c == head || self.repo.graph_descendant_of(c, head).unwrap_or(false);
+            if !contains(first.id()) {
+                // `head` arrives here, through another parent.
+                if at.parent_count() > 1 {
+                    found = Some(at.id());
+                }
+                break;
+            }
+            at = first;
+        }
+        found
     }
 
     /// Records the whole working tree (tracked and untracked files, honoring
@@ -147,9 +215,9 @@ impl Repo {
         Some(self.repo.find_commit(commit).ok()?.tree_id())
     }
 
-    fn changes_since_snapshot(&self, commit: Oid) -> Result<Vec<Change>> {
-        let old = self.repo.find_commit(commit)?.tree()?;
-        let new = self.repo.find_tree(self.worktree_tree()?)?;
+    fn diff_trees(&self, old: Oid, new: Oid) -> Result<Vec<Change>> {
+        let old = self.repo.find_tree(old)?;
+        let new = self.repo.find_tree(new)?;
         let mut opts = DiffOptions::new();
         let diff = self
             .repo
@@ -267,9 +335,16 @@ impl FileBlame {
 }
 
 impl Repo {
-    /// Blames `rel` at HEAD and in the working copy. Lines of a file that
-    /// isn't committed at all count as uncommitted.
-    pub fn blame(&self, rel: &Path) -> FileBlame {
+    /// Blames `rel` at HEAD and in the working copy, or for a pull request
+    /// at its base and head commits. Lines of a file that isn't committed at
+    /// all count as uncommitted.
+    pub fn blame(&self, rel: &Path, baseline: Baseline) -> FileBlame {
+        if let Baseline::Pr { base, head } = baseline {
+            return FileBlame {
+                new: self.blame_at(rel, head),
+                old: self.blame_at(rel, base),
+            };
+        }
         let current = std::fs::read(self.root.join(rel)).unwrap_or_default();
         let Ok(head) = self.repo.blame_file(rel, None) else {
             let n = current.split(|&b| b == b'\n').count();
@@ -306,6 +381,30 @@ impl Repo {
             Err(_) => vec![uncommitted(); new_lines],
         };
         FileBlame { new, old }
+    }
+
+    /// Blame of `rel` as it is in `commit`.
+    fn blame_at(&self, rel: &Path, commit: Oid) -> Vec<BlameLine> {
+        let mut opts = git2::BlameOptions::new();
+        opts.newest_commit(commit);
+        let Ok(blame) = self.repo.blame_file(rel, Some(&mut opts)) else {
+            return Vec::new();
+        };
+        let lines = self
+            .bytes_at(commit, rel)
+            .map_or(0, |b| String::from_utf8_lossy(&b).lines().count());
+        let mut commits = std::collections::HashMap::new();
+        (1..=lines)
+            .map(|n| {
+                let Some(id) = blame.get_line(n).map(|h| h.final_commit_id()) else {
+                    return uncommitted();
+                };
+                commits
+                    .entry(id)
+                    .or_insert_with(|| self.describe(id).unwrap_or_else(uncommitted))
+                    .clone()
+            })
+            .collect()
     }
 
     fn describe(&self, id: Oid) -> Option<BlameLine> {
@@ -399,7 +498,7 @@ mod tests {
         fs::write(dir.join("a.txt"), "one\nTWO\nthree\n").unwrap();
 
         let repo = Repo::discover(&dir).unwrap();
-        let blame = repo.blame(Path::new("a.txt"));
+        let blame = repo.blame(Path::new("a.txt"), Baseline::Head);
         let first = blame.line(true, 1).unwrap();
         assert_eq!(first.summary, "First");
         assert_eq!(first.authors, ["t", "Ada"]);
@@ -412,7 +511,7 @@ mod tests {
 
         fs::write(dir.join("new.txt"), "x\n").unwrap();
         assert!(
-            repo.blame(Path::new("new.txt"))
+            repo.blame(Path::new("new.txt"), Baseline::Head)
                 .line(true, 1)
                 .unwrap()
                 .uncommitted()

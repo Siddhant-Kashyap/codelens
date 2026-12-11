@@ -135,13 +135,14 @@ On macOS, `Ctrl` shortcuts below are `Cmd`.
 | `P` | Markdown: rendered preview / source |
 | `S` | Diff: unified / split (side by side) |
 | `Ctrl+W` | Close the current tab |
+| `Shift+P` | Open a GitHub pull request: pick from the open ones, or type any PR number |
 | Click a line | Show who last changed it: author, co-authors, when, commit |
 | `N` / `F7` | Next change (continues into the next file) |
 | `Shift+N` / `Shift+F7` | Previous change |
 | `]` / `Alt+↓` | Next changed file |
 | `[` / `Alt+↑` | Previous changed file |
 | `T` | This turn / Since commit |
-| `E` | Explain this file (AI summary) |
+| `E` | Explain this file (AI summary); long files are explained by the part on screen, press again further down for more |
 | `A` | Show / hide cards |
 | `Ctrl+F` or `/` | Find (`Enter` / `Shift+Enter` to step, `Esc` to close) |
 | `Ctrl+C`, `Ctrl+A` | Copy selection, select all |
