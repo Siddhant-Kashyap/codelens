@@ -174,6 +174,8 @@ fn main() {
             settings::reload();
             theme::settings_changed(cx);
             watch_settings(cx);
+            // The theme picker opens from this list; read it before it is needed.
+            std::thread::spawn(vscode_theme::discover);
             workspace::bind_keys(cx);
             cx.on_action(|_: &workspace::Quit, cx| cx.quit());
             // Outside a project window (start screen), Settings opens the file.
