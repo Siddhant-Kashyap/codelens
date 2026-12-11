@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Pull request view: Shift+P (or the pull request button on the left) lists
+  the repository's open GitHub pull requests; pick one, or type any PR
+  number, including merged ones. Its diff opens side by side, exactly as
+  GitHub shows it (the PR's head against where it branched off), with blame
+  for both sides. Lists PRs with the GitHub CLI (`gh`) if installed; fetching
+  needs only git. Your branches and working copy are never touched.
+
+### Changed
+
+- Explain on long files (over 400 lines) now explains what is on screen and
+  the code around it, instead of only the top of the file. Scroll further and
+  press E again ("Explain this part") to add the next part; every part
+  explained so far is kept and shown when the file is reopened.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

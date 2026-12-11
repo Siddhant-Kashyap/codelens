@@ -20,6 +20,7 @@ use crate::theme;
 use crate::tree::FileTree;
 
 mod markdown_view;
+mod pr_picker;
 mod settings_panel;
 mod theme_picker;
 mod ui;
@@ -53,6 +54,7 @@ actions!(
         TogglePreview,
         CloseTab,
         ToggleSplit,
+        OpenPullRequests,
         SelectTheme,
         InstallTheme,
     ]
@@ -86,6 +88,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("d", ToggleMode, VIEW),
         KeyBinding::new("p", TogglePreview, VIEW),
         KeyBinding::new("s", ToggleSplit, VIEW),
+        KeyBinding::new("shift-p", OpenPullRequests, VIEW),
         KeyBinding::new("f7", NextChange, None),
         KeyBinding::new("shift-f7", PrevChange, None),
         KeyBinding::new("n", NextChange, VIEW),
@@ -143,6 +146,8 @@ enum Since {
     Commit,
     /// The start of the agent's current turn.
     Turn,
+    /// A GitHub pull request: its head against where it branched off.
+    Pr,
 }
 
 #[derive(Clone, Copy)]
@@ -181,6 +186,11 @@ impl Selection {
         let end = if row == b.row { b.col.min(len) } else { len };
         Some(start..end)
     }
+}
+
+enum PrStatus {
+    Fetching(u32),
+    Failed(String),
 }
 
 struct Search {
@@ -257,6 +267,12 @@ pub struct Workspace {
     explain_task: Option<Task<()>>,
     _watcher: Option<notify::RecommendedWatcher>,
     picker: Option<theme_picker::ThemePicker>,
+    pr_picker: Option<pr_picker::PrPicker>,
+    /// The pull request being reviewed (with `Since::Pr`).
+    pr: Option<crate::pr::Fetched>,
+    /// A pull request being fetched, or why fetching it failed.
+    pr_status: Option<PrStatus>,
+    pr_task: Option<Task<()>>,
     settings_open: bool,
     /// Open files, in tab order; `open` is the active one.
     tabs: Vec<PathBuf>,
@@ -320,6 +336,10 @@ impl Workspace {
             explain_task: None,
             _watcher: None,
             picker: None,
+            pr_picker: None,
+            pr: None,
+            pr_status: None,
+            pr_task: None,
             settings_open: false,
             tabs: Vec::new(),
             tab_rows: HashMap::new(),
@@ -371,10 +391,14 @@ impl Workspace {
     }
 
     fn baseline(&self) -> Baseline {
-        match (&self.since, &self.turn) {
-            (Since::Turn, Some(turn)) => git2::Oid::from_str(&turn.commit)
+        match (&self.since, &self.turn, &self.pr) {
+            (Since::Turn, Some(turn), _) => git2::Oid::from_str(&turn.commit)
                 .map(Baseline::Snapshot)
                 .unwrap_or(Baseline::Head),
+            (Since::Pr, _, Some(pr)) => Baseline::Pr {
+                base: pr.base,
+                head: pr.head,
+            },
             _ => Baseline::Head,
         }
     }
@@ -386,10 +410,11 @@ impl Workspace {
         let root = self.root.clone();
         let is_repo = self.is_repo;
         let since = self.since;
+        let pr = (since == Since::Pr).then(|| self.baseline());
         self.refresh_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { scan(&root, is_repo, since) })
+                .spawn(async move { scan(&root, is_repo, since, pr) })
                 .await;
             this.update(cx, |this, cx| {
                 let Scan {
@@ -533,11 +558,16 @@ impl Workspace {
             return;
         }
         let (root, rel) = (self.root.clone(), open.rel.clone());
+        let baseline = self.baseline();
         self.blame_task = Some(cx.spawn(async move |this, cx| {
             let rel_bg = rel.clone();
             let blame = cx
                 .background_executor()
-                .spawn(async move { Repo::discover(&root).ok().map(|r| r.blame(&rel_bg)) })
+                .spawn(async move {
+                    Repo::discover(&root)
+                        .ok()
+                        .map(|r| r.blame(&rel_bg, baseline))
+                })
                 .await;
             this.update(cx, |this, cx| {
                 if let (Some(open), Some(blame)) = (&mut this.open, blame)
@@ -727,7 +757,12 @@ impl Workspace {
             }
         }
         let mut seen: HashSet<(usize, String)> = HashSet::new();
-        for note in self.edits.iter().filter(|n| n.file == open.rel) {
+        let notes = if self.since == Since::Pr {
+            &[][..]
+        } else {
+            &self.edits[..]
+        };
+        for note in notes.iter().filter(|n| n.file == open.rel) {
             let row = anchor_row(&open.doc, &note.anchor).unwrap_or(0);
             let reason = if note.reason.is_empty() {
                 format!("{} by the agent (no explanation captured)", note.tool)
@@ -882,6 +917,37 @@ impl Workspace {
             .or_else(|| doc::row_for_item(&open.items, top))
     }
 
+    /// First and last line (new side) on screen.
+    fn visible_lines(&self) -> Option<(u32, u32)> {
+        let open = self.open.as_ref()?;
+        let shown = self.page_lines().ceil() as usize + 2;
+        let (mut lo, mut hi) = (u32::MAX, 0);
+        for item in open.items.iter().skip(self.top_item()).take(shown) {
+            let rows = match item {
+                Item::Row(r) | Item::Card { row: r, .. } => [Some(*r), None],
+                Item::Pair { left, right } => [*left, *right],
+                Item::Fold(range) => [Some(range.start), range.end.checked_sub(1)],
+            };
+            for n in rows
+                .into_iter()
+                .flatten()
+                .filter_map(|r| open.doc.rows.get(r)?.new_no)
+            {
+                lo = lo.min(n);
+                hi = hi.max(n);
+            }
+        }
+        (hi > 0).then_some((lo, hi))
+    }
+
+    /// Whether the lines on screen have been explained.
+    fn visible_explained(&self) -> bool {
+        let Some(summary) = self.open.as_ref().and_then(|o| o.summary.as_ref()) else {
+            return false;
+        };
+        self.visible_lines().is_none_or(|v| summary.covers(v))
+    }
+
     fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         // Choosing Diff or Full leaves the Markdown preview.
         if self.showing_preview() {
@@ -926,6 +992,7 @@ impl Workspace {
         let next = match self.since {
             Since::Commit => Since::Turn,
             Since::Turn => Since::Commit,
+            Since::Pr => return,
         };
         self.set_since(next, cx);
     }
@@ -1375,7 +1442,25 @@ impl Workspace {
             return;
         }
         let rel = open.rel.clone();
-        let prompt = open.prompt.clone();
+        // The whole file's prompt: what its summary is saved under.
+        let key = open.prompt.clone();
+        let lines = prompt_lines(&open.doc);
+        // A long file is explained a part at a time: what is on screen and
+        // the code around it. Press E again further down for the next part.
+        let part = (lines.len() > summarize::WHOLE_FILE_LINES).then(|| {
+            let visible = self
+                .visible_lines()
+                .unwrap_or((1, 60.min(lines.len() as u32)));
+            summarize::part(&lines, visible)
+        });
+        let prompt = match part {
+            Some(range) => {
+                let language = open.doc.lang.map_or("plain text", |l| l.name());
+                summarize::part_prompt(&rel, language, &lines, range)
+            }
+            None => key.clone(),
+        };
+        drop(lines);
         self.explaining = Explaining::Running;
         self.show_cards = true;
         cx.notify();
@@ -1388,7 +1473,21 @@ impl Workspace {
                 match result {
                     Ok(summary) => {
                         this.explaining = Explaining::Idle;
-                        if let Some(open) = this.open.as_mut().filter(|o| o.rel == rel) {
+                        if let Some(open) = this
+                            .open
+                            .as_mut()
+                            .filter(|o| o.rel == rel && o.prompt == key)
+                        {
+                            let summary = match part {
+                                Some(range) => {
+                                    let merged =
+                                        summarize::merge(open.summary.take(), summary, range);
+                                    // Reopening the file shows every part explained so far.
+                                    summarize::store(&key, &merged);
+                                    merged
+                                }
+                                None => summary,
+                            };
                             open.summary = Some(summary);
                             open.usages = None;
                             this.rebuild_cards();
@@ -1413,7 +1512,7 @@ struct Scan {
     edits: Vec<EditNote>,
 }
 
-fn scan(root: &Path, is_repo: bool, since: Since) -> Scan {
+fn scan(root: &Path, is_repo: bool, since: Since, pr: Option<Baseline>) -> Scan {
     let tree = FileTree::scan(root, &crate::settings::get().files_exclude);
     let Some(repo) = is_repo.then(|| Repo::discover(root).ok()).flatten() else {
         return Scan {
@@ -1429,8 +1528,9 @@ fn scan(root: &Path, is_repo: bool, since: Since) -> Scan {
     }
     let turn = agent::read_turn(repo.git_dir());
     let edits = agent::read_edits(repo.git_dir());
-    let baseline = match (since, &turn) {
-        (Since::Turn, Some(t)) => git2::Oid::from_str(&t.commit)
+    let baseline = match (since, &turn, pr) {
+        (Since::Pr, _, Some(pr)) => pr,
+        (Since::Turn, Some(t), _) => git2::Oid::from_str(&t.commit)
             .map(Baseline::Snapshot)
             .unwrap_or(Baseline::Head),
         _ => Baseline::Head,
@@ -1451,8 +1551,15 @@ fn scan(root: &Path, is_repo: bool, since: Since) -> Scan {
 fn file_stats(repo: &Repo, baseline: Baseline, change: &Change) -> Option<(usize, usize)> {
     const LIMIT: u64 = 2 * 1024 * 1024;
     let path = repo.root().join(&change.path);
-    let new = match change.kind {
-        ChangeKind::Deleted => String::new(),
+    let new = match (change.kind, baseline.head_commit()) {
+        (ChangeKind::Deleted, _) => String::new(),
+        (_, Some(head)) => {
+            let bytes = repo.bytes_at(head, &change.path)?;
+            if bytes.len() as u64 > LIMIT || bytes.contains(&0) {
+                return None;
+            }
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
         _ => {
             if std::fs::metadata(&path).ok()?.len() > LIMIT {
                 return None;
@@ -1473,10 +1580,27 @@ fn file_stats(repo: &Repo, baseline: Baseline, change: &Change) -> Option<(usize
 
 fn read_doc(root: &Path, rel: &Path, kind: Option<ChangeKind>, baseline: Baseline) -> Loaded {
     let doc = (|| {
-        let new = match std::fs::read(root.join(rel)) {
-            Ok(bytes) => bytes,
-            Err(_) if kind == Some(ChangeKind::Deleted) => Vec::new(),
-            Err(err) => return Doc::notice(format!("Cannot read {}: {err}", rel.display())),
+        let new = if let Some(head) = baseline.head_commit() {
+            // A pull request: the file as the PR has it, not as on disk.
+            match Repo::discover(root)
+                .ok()
+                .and_then(|r| r.bytes_at(head, rel))
+            {
+                Some(bytes) => bytes,
+                None if kind == Some(ChangeKind::Deleted) => Vec::new(),
+                None => {
+                    return Doc::notice(format!(
+                        "{} is not in this pull request's version of the code.",
+                        rel.display()
+                    ));
+                }
+            }
+        } else {
+            match std::fs::read(root.join(rel)) {
+                Ok(bytes) => bytes,
+                Err(_) if kind == Some(ChangeKind::Deleted) => Vec::new(),
+                Err(err) => return Doc::notice(format!("Cannot read {}: {err}", rel.display())),
+            }
         };
         let old = match kind {
             None => None,
@@ -1490,17 +1614,7 @@ fn read_doc(root: &Path, rel: &Path, kind: Option<ChangeKind>, baseline: Baselin
         };
         Doc::load(rel, old.as_deref(), &new)
     })();
-    let lines: Vec<summarize::Line> = doc
-        .rows
-        .iter()
-        .filter_map(|r| {
-            r.new_no.map(|number| summarize::Line {
-                number,
-                text: &r.text,
-                changed: r.kind == RowKind::Added,
-            })
-        })
-        .collect();
+    let lines = prompt_lines(&doc);
     let language = doc.lang.map_or("plain text", |l| l.name());
     let prompt = summarize::prompt(rel, language, &lines);
     let summary = summarize::cached(&prompt);
@@ -1509,6 +1623,20 @@ fn read_doc(root: &Path, rel: &Path, kind: Option<ChangeKind>, baseline: Baselin
         prompt,
         summary,
     }
+}
+
+/// The file's current lines, as the AI sees them.
+fn prompt_lines(doc: &Doc) -> Vec<summarize::Line<'_>> {
+    doc.rows
+        .iter()
+        .filter_map(|r| {
+            r.new_no.map(|number| summarize::Line {
+                number,
+                text: &r.text,
+                changed: r.kind == RowKind::Added,
+            })
+        })
+        .collect()
 }
 
 /// The row where an edit's inserted text starts.

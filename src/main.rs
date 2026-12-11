@@ -14,6 +14,7 @@ mod jsonc;
 mod launcher;
 mod markdown;
 mod paths;
+mod pr;
 mod recent;
 mod settings;
 #[cfg(feature = "snapshot")]

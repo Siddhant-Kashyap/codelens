@@ -20,7 +20,7 @@ use gpui::{
     Window, div, prelude::FluentBuilder, px, uniform_list,
 };
 
-use super::{Explaining, Pos, Since, Tab, Workspace};
+use super::{Explaining, Pos, PrStatus, Since, Tab, Workspace};
 use crate::doc::{CardKind, Item, Mode, RowKind};
 use crate::git::ChangeKind;
 use crate::theme::{self, Theme, file_badge};
@@ -155,6 +155,14 @@ impl Workspace {
                 Some(self.changes.len()),
             ))
             .child(item("act-files", "≡", Tab::Files, None))
+            .child(icon_button(
+                "act-prs",
+                "icons/pull-request.svg",
+                self.since == Since::Pr || self.pr_picker.is_some(),
+                cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.open_pull_requests(&super::OpenPullRequests, window, cx);
+                }),
+            ))
             .child(div().flex_1())
             .child(icon_button(
                 "act-theme",
@@ -180,7 +188,9 @@ impl Workspace {
     // ---- Sidebar ---------------------------------------------------------
 
     fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let in_pr = self.since == Since::Pr;
         let (title, count) = match self.tab {
+            Tab::Changes if in_pr => ("PULL REQUEST", Some(self.changes.len())),
             Tab::Changes => ("CHANGES", Some(self.changes.len())),
             Tab::Files => ("EXPLORER", None),
         };
@@ -239,7 +249,9 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(div().text_color(Theme::text()).child(if self.is_repo {
+                .child(div().text_color(Theme::text()).child(if in_pr {
+                    "No changes in this pull request"
+                } else if self.is_repo {
                     "Working tree clean"
                 } else {
                     "Not a git repository"
@@ -248,7 +260,9 @@ impl Workspace {
                     div()
                         .text_size(px(12.))
                         .text_color(Theme::text_muted())
-                        .child(if self.is_repo {
+                        .child(if in_pr {
+                            "Its head is the same as the branch it targets."
+                        } else if self.is_repo {
                             "Changes made by you or an agent appear here live."
                         } else {
                             "Browse files in the Explorer."
@@ -295,7 +309,10 @@ impl Workspace {
             .border_color(Theme::border())
             .child(header)
             .when(self.tab == Tab::Changes, |d| {
-                d.children(self.render_turn_banner(cx))
+                match self.render_pr_banner(cx) {
+                    Some(banner) => d.child(banner),
+                    None => d.children(self.render_turn_banner(cx)),
+                }
             })
             .child(
                 div()
@@ -307,6 +324,126 @@ impl Workspace {
                     .child(body),
             )
             .into_any_element()
+    }
+
+    /// The pull request being reviewed (or fetched), with a way back to the
+    /// local changes.
+    fn render_pr_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (status, title, detail, failed) = match (&self.pr_status, &self.pr) {
+            (Some(PrStatus::Fetching(n)), _) => (
+                format!("Fetching #{n}\u{2026}"),
+                "Downloading the pull request from GitHub.".to_string(),
+                None,
+                false,
+            ),
+            (Some(PrStatus::Failed(err)), _) => (
+                "Could not open the pull request".to_string(),
+                err.clone(),
+                None,
+                true,
+            ),
+            (None, Some(f)) if self.since == Since::Pr => {
+                let pr = &f.pr;
+                let mut detail = String::new();
+                if !pr.author.is_empty() {
+                    detail.push_str(&pr.author);
+                    detail.push_str(" \u{b7} ");
+                }
+                if !pr.head_ref.is_empty() {
+                    detail.push_str(&format!("{} \u{2192} ", pr.head_ref));
+                }
+                detail.push_str(&pr.base_ref);
+                (
+                    format!("PULL REQUEST #{}", pr.number),
+                    truncate(&pr.title, 140),
+                    Some(detail),
+                    false,
+                )
+            }
+            _ => return None,
+        };
+        let button = |id: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .flex_1()
+                .h(px(24.))
+                .rounded_md()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .bg(Theme::chrome())
+                .text_size(px(11.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(Theme::text_muted())
+                .hover(|s| s.text_color(Theme::text()).bg(Theme::hover()))
+                .child(label)
+        };
+        let color = if failed {
+            Theme::removed()
+        } else {
+            Theme::cyan()
+        };
+        Some(
+            div()
+                .mx(px(10.))
+                .mb(px(8.))
+                .p(px(10.))
+                .rounded_lg()
+                .bg(if failed {
+                    Theme::removed_bg()
+                } else {
+                    Theme::accent_soft()
+                })
+                .border_1()
+                .border_color(Theme::accent_border())
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(color)
+                        .child(status),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(Theme::text())
+                        .line_height(px(17.))
+                        .child(title),
+                )
+                .when_some(detail, |d, detail| {
+                    d.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(Theme::text_muted())
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(detail),
+                    )
+                })
+                .child(
+                    div()
+                        .mt(px(2.))
+                        .flex()
+                        .flex_row()
+                        .gap(px(6.))
+                        .child(
+                            button("pr-change", "Other PR \u{21e7}P").on_click(cx.listener(
+                                |this, _: &ClickEvent, window, cx| {
+                                    this.open_pull_requests(&super::OpenPullRequests, window, cx)
+                                },
+                            )),
+                        )
+                        .child(button("pr-close", "Back to local changes").on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.close_pr(cx)),
+                        )),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The agent's current turn: its prompt, status, and a switch between
@@ -1008,8 +1145,12 @@ impl Workspace {
         let (label, color, busy) = match &self.explaining {
             Explaining::Running => ("Explaining…".to_string(), Theme::cyan(), true),
             Explaining::Failed(_) => ("Retry explain".to_string(), Theme::removed(), false),
-            Explaining::Idle if has_summary => {
+            Explaining::Idle if has_summary && self.visible_explained() => {
                 ("Explained".to_string(), Theme::text_muted(), false)
+            }
+            // A long file explained further up: offer this part.
+            Explaining::Idle if has_summary => {
+                ("Explain this part".to_string(), Theme::cyan(), false)
             }
             Explaining::Idle => ("Explain".to_string(), Theme::cyan(), false),
         };
@@ -1347,7 +1488,18 @@ impl Workspace {
     fn render_status(&self) -> impl IntoElement {
         let item = |text: String| div().flex().items_center().child(text);
         let mut left = div().flex().flex_row().items_center().gap_4();
-        if let Some(branch) = &self.branch {
+        if let (Since::Pr, Some(f)) = (self.since, &self.pr) {
+            left = left.child(item(format!(
+                "PR #{}  {} \u{2192} {}",
+                f.pr.number,
+                if f.pr.head_ref.is_empty() {
+                    "head"
+                } else {
+                    &f.pr.head_ref
+                },
+                f.pr.base_ref
+            )));
+        } else if let Some(branch) = &self.branch {
             left = left.child(item(format!("⎇  {branch}")));
         }
         if self.is_repo {
@@ -1731,7 +1883,7 @@ impl Render for Workspace {
         if self.search_focus.is_focused(window) {
             context.add("searching");
         }
-        if self.picker.is_some() {
+        if self.picker.is_some() || self.pr_picker.is_some() {
             context.add("picking");
         }
         let body = div()
@@ -1768,6 +1920,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::toggle_settings))
             .on_action(cx.listener(Self::toggle_preview))
             .on_action(cx.listener(Self::toggle_split))
+            .on_action(cx.listener(Self::open_pull_requests))
             .on_action(cx.listener(Self::close_active_tab))
             .on_action(cx.listener(Self::next_change))
             .on_action(cx.listener(Self::prev_change))
@@ -1807,6 +1960,7 @@ impl Render for Workspace {
             ))
             .children(self.render_settings(cx))
             .children(self.render_picker(cx))
+            .children(self.render_pr_picker(cx))
     }
 }
 
