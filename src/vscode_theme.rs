@@ -79,9 +79,25 @@ fn extension_roots() -> Vec<(PathBuf, &'static str)> {
     roots
 }
 
-/// Every installed color theme, deduplicated by name.
+/// The last scan of installed themes. Scanning reads every extension's
+/// `package.json` (hundreds on a Mac, where VS Code and Cursor ship their own),
+/// so theme lookups on the UI thread use this instead of rescanning.
+static FOUND: std::sync::RwLock<Option<Vec<ThemeEntry>>> = std::sync::RwLock::new(None);
+
+/// Every installed color theme, deduplicated by name: scanned once, then kept.
 pub fn discover() -> Vec<ThemeEntry> {
-    discover_in(&extension_roots())
+    if let Some(found) = FOUND.read().unwrap().as_ref() {
+        return found.clone();
+    }
+    rescan()
+}
+
+/// Scans the disk again (after an install, or in the background when the
+/// theme picker opens) and keeps the result.
+pub fn rescan() -> Vec<ThemeEntry> {
+    let found = discover_in(&extension_roots());
+    *FOUND.write().unwrap() = Some(found.clone());
+    found
 }
 
 pub fn discover_in(roots: &[(PathBuf, &'static str)]) -> Vec<ThemeEntry> {
@@ -161,12 +177,17 @@ fn themes_in_extension(dir: &Path, source: &'static str) -> Vec<ThemeEntry> {
 
 /// Finds an installed theme by its name or id, ignoring case.
 pub fn find(name: &str) -> Option<ThemeEntry> {
-    discover().into_iter().find(|e| {
+    let matches = |e: &ThemeEntry| {
         e.label.eq_ignore_ascii_case(name)
             || e.id
                 .as_deref()
                 .is_some_and(|id| id.eq_ignore_ascii_case(name))
-    })
+    };
+    // A theme installed since the last scan is found by scanning again.
+    discover()
+        .into_iter()
+        .find(matches)
+        .or_else(|| rescan().into_iter().find(matches))
 }
 
 // ---- Loading ----------------------------------------------------------------
@@ -591,6 +612,7 @@ pub fn install_vsix(vsix: &Path) -> Result<Vec<ThemeEntry>> {
     for t in &themes {
         read_raw(&t.path, 0).with_context(|| format!("theme {}", t.label))?;
     }
+    rescan();
     Ok(themes)
 }
 

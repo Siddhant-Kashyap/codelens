@@ -55,6 +55,28 @@ impl ThemePicker {
     }
 }
 
+/// The built-in themes, then every installed one.
+fn entries(installed: Vec<vscode_theme::ThemeEntry>) -> Vec<Entry> {
+    let mut entries = vec![
+        Entry {
+            label: MIDNIGHT.into(),
+            light: false,
+            source: "built-in",
+        },
+        Entry {
+            label: DAYLIGHT.into(),
+            light: true,
+            source: "built-in",
+        },
+    ];
+    entries.extend(installed.into_iter().map(|t| Entry {
+        label: t.label,
+        light: t.light,
+        source: t.source,
+    }));
+    entries
+}
+
 impl Workspace {
     pub(super) fn select_theme(
         &mut self,
@@ -62,26 +84,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut entries = vec![
-            Entry {
-                label: MIDNIGHT.into(),
-                light: false,
-                source: "built-in",
-            },
-            Entry {
-                label: DAYLIGHT.into(),
-                light: true,
-                source: "built-in",
-            },
-        ];
-        entries.extend(vscode_theme::discover().into_iter().map(|t| Entry {
-            label: t.label,
-            light: t.light,
-            source: t.source,
-        }));
         let mut picker = ThemePicker {
             query: String::new(),
-            entries,
+            entries: entries(vscode_theme::discover()),
             filtered: Vec::new(),
             selected: 0,
             original: theme::palette().name.clone(),
@@ -91,6 +96,34 @@ impl Workspace {
         window.focus(&picker.focus, cx);
         self.picker = Some(picker);
         cx.notify();
+
+        // Opens at once from the last scan; themes installed since then are
+        // picked up by scanning again off the UI thread.
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async { vscode_theme::rescan() })
+                .await;
+            this.update(cx, |this, cx| {
+                let Some(picker) = &mut this.picker else {
+                    return;
+                };
+                let chosen = picker.current().map(|e| e.label.clone());
+                picker.entries = entries(found);
+                picker.refilter();
+                if let Some(pos) = chosen.and_then(|label| {
+                    picker
+                        .filtered
+                        .iter()
+                        .position(|&i| picker.entries[i].label == label)
+                }) {
+                    picker.selected = pos;
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn preview_selected(&mut self, cx: &mut Context<Self>) {

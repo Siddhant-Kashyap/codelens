@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-11
+
+### Fixed
+
+- Changing the color theme no longer freezes the window, most noticeably on
+  macOS. The list of installed themes is now read once in the background
+  instead of on every preview and every pick.
+
 ## [0.4.1] - 2026-12-11
 
 ### Fixed
@@ -103,7 +111,8 @@ First public release.
 - Linux (Wayland and X11, with its own title bar on GNOME), macOS, Windows.
 - Start screen with recent projects; bundled fonts.
 
-[Unreleased]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.2.0...v0.3.0
