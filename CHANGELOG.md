@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-11
+
+### Fixed
+
+- Long lines can be scrolled sideways in split view: both sides move
+  together with a trackpad, Shift+wheel, or `←` `→` (`H` `L`). Before, they
+  were cut off, and sideways scrolling moved the code up and down instead.
+- Unified view scrolls sideways to the end of the longest line, not just as
+  far as the first lines on screen reached.
+
 ## [0.4.0] - 2026-12-11
 
 ### Added
@@ -93,7 +103,8 @@ First public release.
 - Linux (Wayland and X11, with its own title bar on GNOME), macOS, Windows.
 - Start screen with recent projects; bundled fonts.
 
-[Unreleased]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.1.2...v0.2.0

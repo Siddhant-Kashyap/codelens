@@ -1035,7 +1035,8 @@ impl Workspace {
         if self.showing_preview() {
             return self.render_markdown(cx);
         }
-        let list = uniform_list(
+        let split = self.split_view();
+        let mut list = uniform_list(
             "code",
             open.items.len(),
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
@@ -1043,8 +1044,10 @@ impl Workspace {
             }),
         )
         .track_scroll(&self.scroll)
-        // Split halves clip long lines; unified scrolls sideways.
-        .with_horizontal_sizing_behavior(if self.split_view() {
+        // As wide as the longest line, not just the first one.
+        .with_width_from_item(Some(open.widest))
+        // Unified scrolls sideways itself; split halves share `split_x`.
+        .with_horizontal_sizing_behavior(if split {
             ListHorizontalSizingBehavior::FitList
         } else {
             ListHorizontalSizingBehavior::Unconstrained
@@ -1054,9 +1057,22 @@ impl Workspace {
         .font_family(theme::code_font())
         .text_size(theme::code_size())
         .line_height(theme::line_height());
+        if split {
+            // Sideways input must not turn into vertical scrolling here.
+            list.interactivity().base_style.restrict_scroll_to_axis = Some(true);
+        }
         div()
             .size_full()
             .relative()
+            .when(split, |d| {
+                d.on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, window, cx| {
+                    let delta = e.delta.pixel_delta(theme::line_height());
+                    let dx = f32::from(delta.x);
+                    if dx != 0. && dx.abs() >= f32::from(delta.y).abs() {
+                        this.scroll_split_x(-dx, window, cx);
+                    }
+                }))
+            })
             .child(list)
             .children(self.render_search_bar(cx))
             .into_any_element()
@@ -1654,7 +1670,13 @@ impl Workspace {
         div()
             .id(("row", ix * 3 + side as usize))
             .h(theme::line_height())
-            .when(side == Side::Both, |d| d.w_full())
+            .when(side == Side::Both, |d| {
+                // At least as wide as the longest line, so the list can
+                // scroll sideways to its end.
+                let code_w = open.widest_len as f32 * self.char_w + 40.;
+                d.w_full()
+                    .min_w(px(gutter_w(diff_view) + 3. + 22. + code_w))
+            })
             .when(side != Side::Both, |d| {
                 d.flex_1().min_w_0().overflow_hidden()
             })
@@ -1737,8 +1759,8 @@ impl Workspace {
                     })
                     .child(if diff_view { sign } else { "" }),
             )
-            .child(
-                div()
+            .map(|d| {
+                let code = div()
                     .flex_none()
                     .min_w(px(8.))
                     .pr_8()
@@ -1747,9 +1769,24 @@ impl Workspace {
                     .when(whole_line_selected, |d| {
                         d.bg(theme::alpha(Theme::selection(), Theme::selection().a * 0.5))
                     })
-                    .child(text),
-            )
-            .children(self.render_blame(r, side))
+                    .child(text);
+                let blame = self.render_blame(r, side);
+                if side == Side::Both {
+                    d.child(code).children(blame)
+                } else {
+                    // Split halves share one sideways scroll, clipped to the half.
+                    d.child(
+                        div().flex_1().min_w_0().h_full().overflow_hidden().child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .ml(px(-self.split_x))
+                                .child(code)
+                                .children(blame),
+                        ),
+                    )
+                }
+            })
     }
 
     /// Who last changed the clicked line: shown after its text.
@@ -1873,6 +1910,7 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.note_char_width(window);
         let activity = self.render_activity_bar(cx);
         let sidebar = self.render_sidebar(cx);
         let tabs = self.render_tab_bar(cx);
@@ -1931,6 +1969,8 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::show_files))
             .on_action(cx.listener(Self::scroll_up))
             .on_action(cx.listener(Self::scroll_down))
+            .on_action(cx.listener(Self::scroll_left))
+            .on_action(cx.listener(Self::scroll_right))
             .on_action(cx.listener(Self::page_up))
             .on_action(cx.listener(Self::page_down))
             .on_action(cx.listener(Self::scroll_top))

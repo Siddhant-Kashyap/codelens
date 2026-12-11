@@ -147,6 +147,7 @@ On macOS, `Ctrl` shortcuts below are `Cmd`.
 | `Ctrl+F` or `/` | Find (`Enter` / `Shift+Enter` to step, `Esc` to close) |
 | `Ctrl+C`, `Ctrl+A` | Copy selection, select all |
 | `J` `K` / `↑` `↓`, `Space` / `PgDn`, `Home` / `End` | Scroll |
+| `H` `L` / `←` `→`, or Shift+wheel | Scroll sideways (in split view both sides move together) |
 | `R` | Refresh |
 | `Ctrl+1` / `Ctrl+2` | Changes / Files tab |
 | `Ctrl+O` | Open folder |
