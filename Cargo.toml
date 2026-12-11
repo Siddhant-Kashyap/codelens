@@ -11,7 +11,7 @@ categories = ["development-tools", "gui"]
 exclude = ["/.github", "/packaging/homebrew", "/packaging/scoop", "/packaging/aur"]
 
 [dependencies]
-dirs = "6"
+dirs = "7"
 gpui = "0.3.0"
 # wayland/x11: Linux window backends. font-kit: the macOS text renderer
 # (without it macOS windows open but draw no text). Each is ignored elsewhere.
