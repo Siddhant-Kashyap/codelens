@@ -19,6 +19,7 @@ use crate::summarize::{self, Summary};
 use crate::theme;
 use crate::tree::FileTree;
 
+mod finder;
 mod markdown_view;
 mod pr_picker;
 mod settings_panel;
@@ -57,6 +58,7 @@ actions!(
         CloseTab,
         ToggleSplit,
         OpenPullRequests,
+        SearchEverywhere,
         SelectTheme,
         InstallTheme,
     ]
@@ -121,6 +123,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(cmd!("a"), SelectAll, VIEW),
         KeyBinding::new(cmd!("f"), OpenSearch, None),
         KeyBinding::new("/", OpenSearch, VIEW),
+        KeyBinding::new(cmd!("p"), SearchEverywhere, None),
+        KeyBinding::new(cmd!("shift-f"), SearchEverywhere, None),
         KeyBinding::new("e", Explain, VIEW),
         KeyBinding::new("a", ToggleCards, VIEW),
         KeyBinding::new("t", ToggleSince, VIEW),
@@ -156,12 +160,13 @@ enum Since {
     Pr,
 }
 
-#[derive(Clone, Copy)]
 enum Jump {
     FirstChange,
     LastChange,
     /// Back to where a tab was left (a row index).
     Row(usize),
+    /// To a search result, selecting the match.
+    Found(crate::find::Target),
 }
 
 /// A position in the document: row index and byte column.
@@ -278,6 +283,9 @@ pub struct Workspace {
     _watcher: Option<notify::RecommendedWatcher>,
     picker: Option<theme_picker::ThemePicker>,
     pr_picker: Option<pr_picker::PrPicker>,
+    finder: Option<finder::Finder>,
+    /// What was last searched for across the project.
+    last_find: String,
     /// The pull request being reviewed (with `Since::Pr`).
     pr: Option<crate::pr::Fetched>,
     /// A pull request being fetched, or why fetching it failed.
@@ -351,6 +359,8 @@ impl Workspace {
             _watcher: None,
             picker: None,
             pr_picker: None,
+            finder: None,
+            last_find: String::new(),
             pr: None,
             pr_status: None,
             pr_task: None,
@@ -720,6 +730,7 @@ impl Workspace {
                         self.scroll.scroll_to_item_strict(ix, ScrollStrategy::Top);
                     }
                 }
+                Some(Jump::Found(target)) => self.land_on(&target),
                 None => {}
             }
         }

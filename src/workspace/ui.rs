@@ -156,6 +156,14 @@ impl Workspace {
             ))
             .child(item("act-files", "≡", Tab::Files, None))
             .child(icon_button(
+                "act-search",
+                "icons/search.svg",
+                self.finder.is_some(),
+                cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.search_everywhere(&super::SearchEverywhere, window, cx);
+                }),
+            ))
+            .child(icon_button(
                 "act-prs",
                 "icons/pull-request.svg",
                 self.since == Since::Pr || self.pr_picker.is_some(),
@@ -1921,7 +1929,7 @@ impl Render for Workspace {
         if self.search_focus.is_focused(window) {
             context.add("searching");
         }
-        if self.picker.is_some() || self.pr_picker.is_some() {
+        if self.picker.is_some() || self.pr_picker.is_some() || self.finder.is_some() {
             context.add("picking");
         }
         let body = div()
@@ -1959,6 +1967,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::toggle_preview))
             .on_action(cx.listener(Self::toggle_split))
             .on_action(cx.listener(Self::open_pull_requests))
+            .on_action(cx.listener(Self::search_everywhere))
             .on_action(cx.listener(Self::close_active_tab))
             .on_action(cx.listener(Self::next_change))
             .on_action(cx.listener(Self::prev_change))
@@ -2001,6 +2010,7 @@ impl Render for Workspace {
             .children(self.render_settings(cx))
             .children(self.render_picker(cx))
             .children(self.render_pr_picker(cx))
+            .children(self.render_finder(cx))
     }
 }
 

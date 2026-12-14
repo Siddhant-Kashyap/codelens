@@ -16,6 +16,10 @@ const FILES: &[(&str, &[u8])] = &[
         "icons/pull-request.svg",
         include_bytes!("../assets/icons/pull-request.svg"),
     ),
+    (
+        "icons/search.svg",
+        include_bytes!("../assets/icons/search.svg"),
+    ),
 ];
 
 impl AssetSource for Assets {

@@ -97,6 +97,11 @@ codelens install-hooks ~/my/project   # optional: record Claude Code turns (belo
   it is used in the project (found by search, not guessed). Results are cached in
   the platform cache folder (`~/.cache/codelens`, `~/Library/Caches/codelens`,
   `%LOCALAPPDATA%\codelens`), so reopening unchanged code is instant.
+- **Search everywhere** (`Ctrl+P`): one box for file names and code across the
+  project. Type a name, `file:120`, or paste a whole snippet (indentation doesn't
+  matter); `Enter` opens it with the match selected. Definitions and changed files
+  come first. No index to build: files are searched in memory on every core, and
+  in a pull request the PR's version of the code is searched.
 - Select with the mouse (double-click word, triple-click line), `Ctrl+C` to copy;
   `Ctrl+F` to find in file.
 - Syntax highlighting (tree-sitter): TypeScript/TSX, JavaScript/JSX, Python, Rust,
@@ -144,6 +149,7 @@ On macOS, `Ctrl` shortcuts below are `Cmd`.
 | `T` | This turn / Since commit |
 | `E` | Explain this file (AI summary); long files are explained by the part on screen, press again further down for more |
 | `A` | Show / hide cards |
+| `Ctrl+P` or `Ctrl+Shift+F` | Search files and code in the whole project (starts from the selected code) |
 | `Ctrl+F` or `/` | Find (`Enter` / `Shift+Enter` to step, `Esc` to close) |
 | `Ctrl+C`, `Ctrl+A` | Copy selection, select all |
 | `J` `K` / `↑` `↓`, `Space` / `PgDn`, `Home` / `End` | Scroll |
@@ -207,6 +213,7 @@ The file is at `~/.config/codelens/settings.json` on Linux,
 |---|---|
 | `src/doc.rs` | Unified diff model; layouts, folds, word diff, cards |
 | `src/syntax.rs` | Language detection and tree-sitter highlighting |
+| `src/find.rs` | Project-wide search of file names and code |
 | `src/highlight.rs` | Merges syntax colors with diff/search/selection highlights |
 | `src/git.rs` | Status, baselines, turn snapshots (libgit2) |
 | `src/agent.rs` | Claude Code hook handler, turn and edit log, hook installer |
@@ -244,7 +251,7 @@ within the hour.
 
 1. ~~Viewer, git diff, diff/full toggle~~
 2. Navigation: LSP Ctrl+click / go-to-definition, back/forward history,
-   Search Everywhere, find usages
+   ~~Search Everywhere~~, find usages
 3. ~~Agent: per-turn snapshots, edit reasons via hooks, AI summary cards~~
 4. Claude Code IDE integration (MCP over local WebSocket)
 
