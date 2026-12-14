@@ -131,6 +131,23 @@ impl Repo {
         Some(self.repo.find_blob(entry.id()).ok()?.content().to_vec())
     }
 
+    /// Every file in `commit`, relative to the root.
+    pub fn files_at(&self, commit: Oid) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        let tree = self.repo.find_commit(commit).and_then(|c| c.tree());
+        if let Ok(tree) = tree {
+            let _ = tree.walk(git2::TreeWalkMode::PreOrder, |dir, entry| {
+                if entry.kind() == Some(git2::ObjectType::Blob)
+                    && let Ok(name) = entry.name()
+                {
+                    files.push(PathBuf::from(format!("{dir}{name}")));
+                }
+                git2::TreeWalkResult::Ok
+            });
+        }
+        files
+    }
+
     /// Where a pull request branched off `base`: the commit GitHub diffs
     /// against. For a PR already merged with a merge commit, the branch is
     /// part of `base`, so look from the merge commit's first parent instead.

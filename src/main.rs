@@ -7,6 +7,7 @@ mod ai;
 mod assets;
 mod chrome;
 mod doc;
+mod find;
 mod fonts;
 mod git;
 mod highlight;

@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
+### Added
+
+- Search everywhere: `Ctrl+P` (or `Ctrl+Shift+F`, or the search button on the
+  left) finds files and code across the project. Type part of a name,
+  `file:120` for a line, or paste a snippet; Enter opens the file with the
+  match selected, unfolding it if needed. Definitions and changed files are
+  listed first. In a pull request it searches the PR's version of the code.
+
 ## [0.4.2] - 2026-12-11
 
 ### Fixed
@@ -111,7 +121,8 @@ First public release.
 - Linux (Wayland and X11, with its own title bar on GNOME), macOS, Windows.
 - Start screen with recent projects; bundled fonts.
 
-[Unreleased]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Siddhant-Kashyap/codelens/compare/v0.3.0...v0.4.0
