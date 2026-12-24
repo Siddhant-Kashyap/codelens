@@ -18,7 +18,7 @@ gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["wayland", "x11", "font-kit"] }
 anyhow = "1"
 # No network: skip OpenSSL/libssh2 so every platform builds without system libs.
-git2 = { version = "0.21.0", default-features = false }
+git2 = { version = "0.22.0", default-features = false }
 imara-diff = "0.2.0"
 ignore = "0.4.35"
 regex = "1"
